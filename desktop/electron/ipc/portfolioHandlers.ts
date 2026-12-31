@@ -110,8 +110,8 @@ async function buildLivePlanForAccount(
   const accountLabelsById = new Map(
     vault.listAccounts(userId).map((a) => [a.id, a.label])
   );
-  const livePriceByTicker = new Map(
-    positions.map((p) => [p.ticker.toUpperCase(), p.currentPrice])
+  const livePositionByTicker = new Map(
+    positions.map((p) => [p.ticker.toUpperCase(), p])
   );
 
   return {
@@ -123,7 +123,7 @@ async function buildLivePlanForAccount(
     sleeveView,
     enginePlan,
     accountLabelsById,
-    livePriceByTicker,
+    livePositionByTicker,
   };
 }
 
@@ -267,7 +267,7 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
         taxLots,
         enginePlan,
         accountLabelsById,
-        livePriceByTicker,
+        livePositionByTicker,
       } = await buildLivePlanForAccount(
         vault,
         sess.userId,
@@ -296,21 +296,58 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
         lotsByTicker.set(l.ticker, arr);
       }
 
+      let sellPauseDone = false;
       for (const order of [...sells, ...buys]) {
+        if (order.action === "BUY" && sells.length > 0 && !sellPauseDone) {
+          sellPauseDone = true;
+          // Give market sell orders a moment to fill and release buying power before submitting buys
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+        const side = order.action.toLowerCase() as "buy" | "sell";
         const clientOrderId = formatOrderClientId({
           eventId,
-          side: order.action.toLowerCase() as "buy" | "sell",
+          side,
           ticker: order.ticker,
           sleeveMode: acct.sleeveMode,
           sleeveTag: acct.sleeveTag,
           accountId: acct.id,
         });
-        const resp = await client.submitNotionalOrder(
-          order.ticker,
-          order.action.toLowerCase() as "buy" | "sell",
-          order.notionalUsd,
-          clientOrderId
-        );
+        const livePos = livePositionByTicker.get(order.ticker.toUpperCase());
+        let resp;
+        if (
+          side === "sell" &&
+          client.submitQtyOrder &&
+          livePos &&
+          livePos.qty > 0 &&
+          acct.sleeveMode !== "VIRTUAL_SLEEVE" &&
+          order.notionalUsd >= livePos.marketValue * 0.985
+        ) {
+          // Full-position liquidation: sell exact share qty so a 1-cent intraday price dip
+          // never triggers Alpaca 40310000 "insufficient qty available".
+          resp = await client.submitQtyOrder(order.ticker, "sell", livePos.qty, clientOrderId);
+        } else {
+          const safeNotional =
+            side === "sell" && livePos && livePos.marketValue > 0
+              ? Math.min(order.notionalUsd, Math.floor(livePos.marketValue * 0.992 * 100) / 100)
+              : order.notionalUsd;
+          try {
+            resp = await client.submitNotionalOrder(order.ticker, side, safeNotional, clientOrderId);
+          } catch (submitErr: unknown) {
+            const errMsg = submitErr instanceof Error ? submitErr.message : String(submitErr);
+            const availMatch = /"available"\s*:\s*"([0-9.]+)"/.exec(errMsg);
+            const availQty = availMatch ? Number(availMatch[1]) : 0;
+            if (side === "sell" && client.submitQtyOrder && availQty > 1e-8) {
+              resp = await client.submitQtyOrder(
+                order.ticker,
+                "sell",
+                availQty,
+                `${clientOrderId.slice(0, 40)}_q`
+              );
+            } else {
+              throw submitErr;
+            }
+          }
+        }
         executedTrades.push({
           action: order.action,
           ticker: order.ticker,
@@ -349,7 +386,7 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
           // Only record an immediate BUY lot when we have a real broker fill or live position price
           // (never persist placeholder $100 basis for newly opened tickers; next sync reconciles real fills).
           const filledPx = Number(resp.filled_avg_price || 0);
-          const knownPx = filledPx > 0 ? filledPx : (livePriceByTicker.get(order.ticker.toUpperCase()) ?? 0);
+          const knownPx = filledPx > 0 ? filledPx : (livePositionByTicker.get(order.ticker.toUpperCase())?.currentPrice ?? 0);
           const filledQty = Number(resp.filled_qty || 0);
           if (knownPx > 0) {
             const qtyToRecord = filledQty > 0 ? filledQty : order.notionalUsd / knownPx;

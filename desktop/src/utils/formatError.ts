@@ -83,17 +83,37 @@ export function formatUserError(err: unknown, fallback = "Something went wrong. 
   if (lower.includes("pattern day trad") || lower.includes("daytrade") || lower.includes("pdt protection")) {
     return "Alpaca blocked this order under FINRA Pattern Day Trader (PDT) protection (margin accounts under $25,000 are limited to 3 same-day round trips in 5 business days). Wait until the next trading day and try again.";
   }
+  if (lower.includes("insufficient qty available")) {
+    const symMatch = /"symbol"\s*:\s*"([^"]+)"/i.exec(msg);
+    const symLabel = symMatch ? ` for ${symMatch[1]}` : "";
+    return `Alpaca rejected a sell order${symLabel} because available share quantity changed slightly intraday. Click Refresh and try again.`;
+  }
+  if (lower.includes("insufficient buying power")) {
+    return "Your brokerage reported insufficient buying power for one or more orders. Wait a few seconds for recent sells to settle, click Refresh, and try again.";
+  }
+  if (lower.includes("not fractionable") || lower.includes("fractional")) {
+    const symMatch = /"symbol"\s*:\s*"([^"]+)"/i.exec(msg);
+    const symLabel = symMatch ? ` (${symMatch[1]})` : "";
+    return `Alpaca rejected a fractional order${symLabel}. Check that fractional trading is supported for this asset.`;
+  }
+  if (lower.includes("alpaca") && (lower.includes("40310000") || lower.includes("42210000"))) {
+    const jsonMsg = /"message"\s*:\s*"([^"]+)"/i.exec(msg);
+    const symMatch = /"symbol"\s*:\s*"([^"]+)"/i.exec(msg);
+    if (jsonMsg) {
+      return `Alpaca rejected the order${symMatch ? ` (${symMatch[1]})` : ""}: ${jsonMsg[1]}`;
+    }
+  }
   if (
-    (lower.includes("alpaca") && (lower.includes("401") || lower.includes("403") || lower.includes("forbidden") || lower.includes("unauthorized"))) ||
+    (lower.includes("alpaca") &&
+      (lower.includes("401") ||
+        lower.includes("unauthorized") ||
+        (lower.includes("403") && !lower.includes("40310000") && (lower.includes("forbidden") || lower.includes("unauthorized") || lower.includes("credential"))))) ||
     lower.includes("invalid api key")
   ) {
     return "Alpaca rejected those API credentials. Double-check your API Key ID, Secret Key, and Paper vs. Live selection.";
   }
   if (lower.includes("alpaca") && (lower.includes("429") || lower.includes("rate limit"))) {
     return "Alpaca is temporarily rate-limiting requests. Wait a few seconds and click Refresh.";
-  }
-  if (lower.includes("insufficient buying power")) {
-    return "Your brokerage reported insufficient buying power for one or more orders. Refresh your portfolio and try again.";
   }
   if (lower.includes("econnrefused") && (lower.includes("5000") || lower.includes("ibkr") || lower.includes("localhost"))) {
     return "Couldn't reach the local IBKR Client Portal Gateway. Make sure it is running on this computer and signed in.";

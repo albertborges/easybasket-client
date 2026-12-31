@@ -126,6 +126,12 @@ export interface AlpacaClientLike {
     notionalUsd: number,
     clientOrderId?: string
   ): Promise<AlpacaOrderResponse>;
+  submitQtyOrder?(
+    symbol: string,
+    side: "buy" | "sell",
+    qty: number,
+    clientOrderId?: string
+  ): Promise<AlpacaOrderResponse>;
 }
 
 export class AlpacaClient implements AlpacaClientLike {
@@ -275,6 +281,30 @@ export class AlpacaClient implements AlpacaClientLike {
       type: "market",
       time_in_force: "day",
       notional: (Math.round(notionalUsd * 100) / 100).toFixed(2),
+    };
+    if (clientOrderId) {
+      payload.client_order_id = clientOrderId;
+    }
+    return this.req<AlpacaOrderResponse>("POST", `${this.baseUrl}/v2/orders`, payload);
+  }
+
+  /**
+   * Submit a market DAY order by exact share quantity (prevents intraday price-tick oversell
+   * rejections when closing ~100% of a position).
+   */
+  public submitQtyOrder(
+    symbol: string,
+    side: "buy" | "sell",
+    qty: number,
+    clientOrderId?: string
+  ): Promise<AlpacaOrderResponse> {
+    const cleanQty = Number(qty.toFixed(9)).toString();
+    const payload: Record<string, unknown> = {
+      symbol: symbol.trim().toUpperCase(),
+      side: side.trim().toLowerCase(),
+      type: "market",
+      time_in_force: "day",
+      qty: cleanQty,
     };
     if (clientOrderId) {
       payload.client_order_id = clientOrderId;

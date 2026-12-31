@@ -45,6 +45,16 @@ describe("formatUserError & stripElectronIpcWrapper", () => {
 
     expect(formatUserError("Alpaca API 403 Forbidden")).toContain("Alpaca rejected those API credentials");
     expect(
+      formatUserError(
+        'Alpaca API HTTP 403: {"available":"16.049","code":40310000,"message":"insufficient qty available for order","symbol":"CSCO"}'
+      )
+    ).toContain("CSCO");
+    expect(
+      formatUserError(
+        'Alpaca API HTTP 403: {"available":"16.049","code":40310000,"message":"insufficient qty available for order","symbol":"CSCO"}'
+      )
+    ).not.toContain("API credentials");
+    expect(
       formatUserError('Alpaca API HTTP 403: {"message": "trade denied due to pattern day trading protection"}')
     ).toContain("Pattern Day Trader (PDT)");
     expect(formatUserError("connect ECONNREFUSED 127.0.0.1:5000")).toContain("IBKR Client Portal Gateway");
