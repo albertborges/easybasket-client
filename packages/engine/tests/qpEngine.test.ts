@@ -440,4 +440,110 @@ describe("QP Direct-Indexing & TLH Engine (US500 & US100 + FIFO/HIFO)", () => {
     expect(soldTickers.has("L5")).toBe(false);
     expect(plan.summaryReason).toMatch(/capped at 8%\/day/i);
   });
+
+  it("enforces IBKR Pro Tiered $250 commission-aware order floor and consolidates replacement buys", () => {
+    // $30k portfolio across 10 equal-weight stocks; L1 has $900 underwater lot (-10%, $100 loss -> $35 tax savings).
+    // 3.5% TE cap on $30k = $1,050, so the full $900 harvests.
+    // Without consolidation, $900 spread over 9 stocks = $100 each (9 * $0.35 = $3.15 buy commission!).
+    // With IBKR Pro commission-aware floor ($250 min order), proceeds consolidate into <= 3 orders >= $250 each.
+    const tickers = ["L1", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"];
+    const targets: Record<string, number> = {};
+    const positions: Record<string, PortfolioPosition> = {};
+    for (const t of tickers) {
+      targets[t] = 0.1;
+      positions[t] =
+        t === "L1"
+          ? { ticker: t, qty: 30, marketValue: 2900, currentPrice: 90, avgEntryPrice: 93.33 }
+          : { ticker: t, qty: 30, marketValue: 3000, currentPrice: 100, avgEntryPrice: 95 };
+    }
+    const lots: TaxLot[] = [
+      { ticker: "L1", acquiredAt: "2025-01-01", costBasisPerShare: 80, remainingQty: 20 },
+      { ticker: "L1", acquiredAt: "2026-01-01", costBasisPerShare: 100, remainingQty: 10 },
+    ];
+
+    const plan = planRebalanceAndTlh({
+      accountId: "acct-ibkr",
+      positions,
+      cash: 0,
+      targetWeights: targets,
+      taxLots: lots,
+      washSaleGuard: new WashSaleGuard([], 31),
+      config: {
+        benchmark: "US100",
+        brokerType: "IBKR",
+        lotAccountingMethod: "HIFO",
+        driftThresholdPct: 0.1,
+        tlhEnabled: true,
+        avoidTaxableGains: true,
+      },
+      asOfDate: "2026-06-01",
+    });
+
+    expect(plan.shouldExecute).toBe(true);
+    const buys = plan.orders.filter((o) => o.action === "BUY");
+    expect(buys.length).toBeGreaterThanOrEqual(1);
+    expect(buys.length).toBeLessThanOrEqual(3); // floor($900 / $250) = 3 max orders!
+    for (const o of plan.orders) {
+      expect(o.notionalUsd).toBeGreaterThanOrEqual(250);
+    }
+    expect(plan.totalBoughtUsd).toBeGreaterThan(850); // Full proceeds reinvested, not stranded in cash
+    expect(plan.estimatedCommissionUsd).toBeGreaterThan(0);
+    expect(plan.estimatedCommissionUsd).toBeLessThanOrEqual(1.45); // <= 4 orders * $0.35
+  });
+
+  it("skips tiny TLH harvests on IBKR Pro when tax savings fail 10x round-trip commission gate (while Alpaca harvests)", () => {
+    // $400 position down -3.5% -> $14.50 loss (~$5.08 tax savings @ 35%).
+    // Alpaca ($0 comm): harvests cleanly (above $10 loss floor).
+    // IBKR Pro Tiered ($0.70 min round-trip comm): requires >= $20 loss ($7 tax savings = 10x $0.70), so skips!
+    const targets = { L1: 0.04, W1: 0.48, W2: 0.48 };
+    const positions: Record<string, PortfolioPosition> = {
+      L1: { ticker: "L1", qty: 4.145, marketValue: 400, currentPrice: 96.5, avgEntryPrice: 100 },
+      W1: { ticker: "W1", qty: 48, marketValue: 4800, currentPrice: 100, avgEntryPrice: 90 },
+      W2: { ticker: "W2", qty: 48, marketValue: 4800, currentPrice: 100, avgEntryPrice: 90 },
+    };
+    const lots: TaxLot[] = [
+      { ticker: "L1", acquiredAt: "2026-01-01", costBasisPerShare: 100, remainingQty: 4.145 },
+    ];
+
+    const alpacaPlan = planRebalanceAndTlh({
+      accountId: "acct-alpaca",
+      positions,
+      cash: 0,
+      targetWeights: targets,
+      taxLots: lots,
+      washSaleGuard: new WashSaleGuard([], 31),
+      config: {
+        benchmark: "US100",
+        brokerType: "ALPACA",
+        lotAccountingMethod: "FIFO",
+        driftThresholdPct: 0.1,
+        tlhEnabled: true,
+        avoidTaxableGains: true,
+      },
+      asOfDate: "2026-06-01",
+    });
+
+    const ibkrPlan = planRebalanceAndTlh({
+      accountId: "acct-ibkr",
+      positions,
+      cash: 0,
+      targetWeights: targets,
+      taxLots: lots,
+      washSaleGuard: new WashSaleGuard([], 31),
+      config: {
+        benchmark: "US100",
+        brokerType: "IBKR",
+        lotAccountingMethod: "HIFO",
+        driftThresholdPct: 0.1,
+        tlhEnabled: true,
+        avoidTaxableGains: true,
+      },
+      asOfDate: "2026-06-01",
+    });
+
+    expect(alpacaPlan.shouldExecute).toBe(true);
+    expect(alpacaPlan.estimatedCommissionUsd).toBe(0);
+    expect(ibkrPlan.shouldExecute).toBe(false);
+    expect(ibkrPlan.orders.length).toBe(0);
+  });
 });

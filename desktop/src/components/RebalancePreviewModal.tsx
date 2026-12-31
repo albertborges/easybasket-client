@@ -53,6 +53,22 @@ export const RebalancePreviewModal: React.FC<Props> = ({ accountLabel, plan, onE
 
           <div style={{ fontSize: 13, color: "var(--muted)" }}>{plan.summaryReason}</div>
 
+          {(plan.estimatedCommissionUsd ?? 0) > 0 && (
+            <div
+              style={{
+                fontSize: 12.5,
+                color: "#93c5fd",
+                background: "rgba(56, 189, 248, 0.08)",
+                border: "1px solid rgba(56, 189, 248, 0.28)",
+                borderRadius: 8,
+                padding: "8px 12px",
+              }}
+            >
+              <strong>Est. IBKR Pro (Tiered) Commission:</strong> ~{fmtUsd(plan.estimatedCommissionUsd ?? 0)} across{" "}
+              {plan.orders.length} order(s) (commission-aware $250 min order floor active).
+            </div>
+          )}
+
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
             <div style={{ background: "var(--bg)", padding: 12, borderRadius: 10, border: "1px solid var(--border)" }}>
               <div className="kpi-label">Drift (Pre → Post)</div>

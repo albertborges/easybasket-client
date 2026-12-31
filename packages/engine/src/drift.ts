@@ -6,7 +6,10 @@ import { buildShrunkCovariance } from "./covariance";
 import { depleteLotsForSale } from "./taxLots";
 import {
   ALLOWED_BENCHMARKS,
+  defaultCommissionPerOrderForBroker,
+  defaultMinOrderNotionalForBroker,
   type Benchmark,
+  type BrokerType,
   type ConstituentDriftRow,
   type DriftMetrics,
   type EngineConfig,
@@ -30,9 +33,20 @@ export function validateBenchmark(benchmark: string): Benchmark {
 
 export function resolveEngineConfig(config: EngineConfig): ResolvedEngineConfig {
   const tlhEnabled = config.tlhEnabled ?? true;
+  const brokerType: BrokerType = config.brokerType === "IBKR" ? "IBKR" : "ALPACA";
+  const commissionPerOrderUsd =
+    config.commissionPerOrderUsd !== undefined
+      ? Math.max(0, config.commissionPerOrderUsd)
+      : defaultCommissionPerOrderForBroker(brokerType);
+  const minOrderNotional =
+    config.minOrderNotional !== undefined
+      ? Math.max(1, config.minOrderNotional)
+      : defaultMinOrderNotionalForBroker(brokerType);
   return {
     benchmark: validateBenchmark(config.benchmark),
+    brokerType,
     lotAccountingMethod: config.lotAccountingMethod ?? "FIFO",
+    commissionPerOrderUsd,
     driftThresholdPct: config.driftThresholdPct ?? 0.025,
     tlhEnabled,
     avoidTaxableGains: config.avoidTaxableGains ?? tlhEnabled,
@@ -45,7 +59,7 @@ export function resolveEngineConfig(config: EngineConfig): ResolvedEngineConfig 
       config.maxDailyTlhSellPct !== undefined && config.maxDailyTlhSellPct !== null
         ? Math.max(0, config.maxDailyTlhSellPct)
         : null,
-    minOrderNotional: config.minOrderNotional ?? 5.0,
+    minOrderNotional,
     cashReservePct: config.cashReservePct ?? 0.002,
     turnoverPenaltyGamma: config.turnoverPenaltyGamma ?? 0.0005,
     shrinkageDelta: config.shrinkageDelta ?? 0.25,

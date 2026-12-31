@@ -1,6 +1,6 @@
 {
   "name": "@easybasket/engine",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Shared deterministic Direct-Indexing QP Rebalancer, Tax-Loss Harvesting, Ironclad Wash-Sale Guard, Alpaca/IBKR Clients, and IRS Backtester for EasyBasket",
   "license": "AGPL-3.0-or-later",
   "repository": {

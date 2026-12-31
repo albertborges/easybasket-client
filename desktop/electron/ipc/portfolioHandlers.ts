@@ -82,6 +82,7 @@ async function buildLivePlanForAccount(
     forceRebalance,
     config: {
       benchmark: acct.benchmark,
+      brokerType: acct.brokerType,
       lotAccountingMethod: acct.lotAccountingMethod,
       driftThresholdPct: acct.driftThresholdPct,
       tlhEnabled: acct.tlhEnabled,
@@ -141,6 +142,7 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
       asOfDate: today,
       config: {
         benchmark: acct.benchmark,
+        brokerType: acct.brokerType,
         lotAccountingMethod: acct.lotAccountingMethod,
         driftThresholdPct: acct.driftThresholdPct,
         tlhEnabled: acct.tlhEnabled,

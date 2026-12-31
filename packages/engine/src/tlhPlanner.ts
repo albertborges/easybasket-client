@@ -12,10 +12,10 @@
 import { roundTo } from "./drift";
 import { computeHarvestableLots } from "./taxLots";
 import type {
-  EngineConfig,
   PortfolioPosition,
   ProposedOrder,
   RejectedOrder,
+  ResolvedEngineConfig,
   TaxLot,
 } from "./types";
 import type { WashSaleGuard } from "./washSaleGuard";
@@ -27,7 +27,7 @@ export interface PlanTlhSellsParams {
   normTargets: Map<string, number>;
   totalEquity: number;
   asOfIso: string;
-  cfg: Required<Omit<EngineConfig, "maxDailyTlhSellPct">> & { maxDailyTlhSellPct: number | null };
+  cfg: ResolvedEngineConfig;
   washSaleGuard: WashSaleGuard;
   sameDayBought: Set<string>;
 }
@@ -83,6 +83,16 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
     };
   }
 
+  // Commission-aware TLH profitability floor:
+  // On commissioned brokers (e.g. IBKR Pro Tiered $0.35/order -> $0.70 round-trip min),
+  // require expected year-1 tax savings to be at least 10x the minimum round-trip commission
+  // so small harvests never bleed fees.
+  const commissionFloorLossUsd =
+    cfg.commissionPerOrderUsd > 0 && cfg.tlhTaxRate > 0
+      ? (10 * 2 * cfg.commissionPerOrderUsd) / cfg.tlhTaxRate
+      : 0;
+  const effectiveMinLossDollars = Math.max(cfg.tlhMinLossDollars, commissionFloorLossUsd);
+
   const tlhCandidates: TlhCandidate[] = [];
 
   for (const [t, pos] of sortedPosEntries) {
@@ -113,7 +123,7 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
     // Same-Day Round-Trip / PDT & GFV Guard: never sell a ticker bought earlier today
     if (cfg.blockSameDayRoundTrips && sameDayBought.has(t)) {
       const blockedNotional = roundTo(harvestableQty * pos.currentPrice, 2);
-      if (blockedNotional >= cfg.minOrderNotional && harvestableLoss >= cfg.tlhMinLossDollars) {
+      if (blockedNotional >= cfg.minOrderNotional && harvestableLoss >= effectiveMinLossDollars) {
         blockedSameDayRoundTrips.push({
           order: {
             accountId,
@@ -136,7 +146,7 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
     const wsDec = washSaleGuard.canSellAtLoss(t, asOfIso);
     if (!wsDec.allowed) {
       const blockedNotional = roundTo(harvestableQty * pos.currentPrice, 2);
-      if (blockedNotional >= cfg.minOrderNotional && harvestableLoss >= cfg.tlhMinLossDollars) {
+      if (blockedNotional >= cfg.minOrderNotional && harvestableLoss >= effectiveMinLossDollars) {
         preFilteredWashRejects.push({
           order: {
             accountId,
@@ -176,7 +186,7 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
       rawSellVal = maxSellValueByTe;
     }
 
-    if (rawSellVal >= cfg.minOrderNotional && harvestableLoss >= cfg.tlhMinLossDollars) {
+    if (rawSellVal >= cfg.minOrderNotional && harvestableLoss >= effectiveMinLossDollars) {
       tlhCandidates.push({
         ticker: t,
         pos,
@@ -216,7 +226,7 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
       wasTranched = true;
     }
 
-    if (sellVal >= cfg.minOrderNotional && lossVal >= cfg.tlhMinLossDollars) {
+    if (sellVal >= cfg.minOrderNotional && lossVal >= effectiveMinLossDollars) {
       const roundedNotional = roundTo(sellVal, 2);
       const effLossPct =
         qtyVal > 0 && cand.pos.currentPrice > 0

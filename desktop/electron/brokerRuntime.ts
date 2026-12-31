@@ -293,5 +293,6 @@ export function toUiRebalancePlan(plan: TradePlan) {
     totalBoughtUsd: plan.totalBoughtUsd,
     estimatedHarvestedLossUsd: plan.estimatedHarvestedLossUsd,
     estimatedTaxSavingsUsd: plan.estimatedTaxSavingsUsd,
+    estimatedCommissionUsd: plan.estimatedCommissionUsd ?? 0,
   };
 }

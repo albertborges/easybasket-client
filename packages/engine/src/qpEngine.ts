@@ -37,15 +37,16 @@ import {
 import { solveQpBuyAllocation } from "./qpSolver";
 import { sortLotsForMethod } from "./taxLots";
 import { planTlhSells } from "./tlhPlanner";
-import type {
-  EngineConfig,
-  IndexConstituent,
-  PortfolioPosition,
-  ProposedOrder,
-  RejectedOrder,
-  SkippedGainTrim,
-  TaxLot,
-  TradePlan,
+import {
+  estimateOrderCommissionUsd,
+  type EngineConfig,
+  type IndexConstituent,
+  type PortfolioPosition,
+  type ProposedOrder,
+  type RejectedOrder,
+  type SkippedGainTrim,
+  type TaxLot,
+  type TradePlan,
 } from "./types";
 import { canonicalGroup, toIsoDate, type WashSaleGuard } from "./washSaleGuard";
 
@@ -125,6 +126,7 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
       totalBoughtUsd: 0,
       estimatedHarvestedLossUsd: 0,
       estimatedTaxSavingsUsd: 0,
+      estimatedCommissionUsd: 0,
     };
   }
 
@@ -424,6 +426,7 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
       totalBoughtUsd: 0,
       estimatedHarvestedLossUsd: 0,
       estimatedTaxSavingsUsd: 0,
+      estimatedCommissionUsd: 0,
     };
   }
 
@@ -495,6 +498,42 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
       filteredSum += d;
     }
   }
+
+  // Commission-aware consolidation: if buyBudgetUsd >= minOrderNotional, but the unconstrained QP
+  // spread it into many small slices each below minOrderNotional (common on IBKR's $250 floor),
+  // concentrate into the top K highest-priority QP candidates so every order >= minOrderNotional
+  // and 100% of proceeds remain invested rather than stranded in cash.
+  if (filteredSum === 0 && buyBudgetUsd >= cfg.minOrderNotional && eligibleIndices.length > 0) {
+    const maxOrders = Math.max(1, Math.floor(buyBudgetUsd / cfg.minOrderNotional));
+    const ranked = eligibleIndices
+      .map((idx) => ({
+        idx,
+        qpUsd: buyWeights[idx] * totalEquity,
+        deficit: wTarget[idx] - wPostSell[idx],
+      }))
+      .sort((a, b) => b.qpUsd - a.qpUsd || b.deficit - a.deficit || a.idx - b.idx);
+    const topIndices = ranked.slice(0, maxOrders).map((r) => r.idx);
+    const concentratedWeights = solveQpBuyAllocation(
+      wPostSell,
+      wTarget,
+      sigma,
+      topIndices,
+      buyBudgetWeight
+    );
+    for (const idx of topIndices) {
+      const d = concentratedWeights[idx] * totalEquity;
+      if (d >= cfg.minOrderNotional) {
+        buyDollars[idx] = d;
+        filteredSum += d;
+      }
+    }
+    if (filteredSum === 0 && topIndices.length > 0) {
+      // Fallback: place the full budget on the single highest-priority replacement
+      buyDollars[topIndices[0]] = buyBudgetUsd;
+      filteredSum = buyBudgetUsd;
+    }
+  }
+
   if (filteredSum > 0) {
     const scale = buyBudgetUsd / filteredSum;
     for (let i = 0; i < n; i++) {
@@ -532,9 +571,16 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
   let totSoldApproved = 0;
   let totBoughtApproved = 0;
   let approvedHarvestedLoss = 0;
+  let estimatedCommissionUsd = 0;
 
   for (const o of approved) {
     const i = idxMap.get(o.ticker.toUpperCase());
+    estimatedCommissionUsd += estimateOrderCommissionUsd(
+      o.notionalUsd,
+      o.estimatedQty,
+      cfg.brokerType,
+      cfg.commissionPerOrderUsd
+    );
     if (o.action === "SELL") {
       totSoldApproved += o.notionalUsd;
       if (o.isLossSale) {
@@ -581,5 +627,6 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
     totalBoughtUsd: roundTo(totBoughtApproved, 2),
     estimatedHarvestedLossUsd: roundTo(approvedHarvestedLoss, 2),
     estimatedTaxSavingsUsd: roundTo(approvedHarvestedLoss * cfg.tlhTaxRate, 2),
+    estimatedCommissionUsd: roundTo(estimatedCommissionUsd, 2),
   };
 }

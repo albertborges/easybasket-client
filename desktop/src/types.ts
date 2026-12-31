@@ -175,6 +175,7 @@ export interface RebalancePlan {
   totalBoughtUsd: number;
   estimatedHarvestedLossUsd: number;
   estimatedTaxSavingsUsd: number;
+  estimatedCommissionUsd?: number;
 }
 
 export interface RebalanceEvent {

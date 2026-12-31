@@ -42,6 +42,38 @@ export function defaultLotMethodForBroker(broker: BrokerType): LotAccountingMeth
   return broker === "IBKR" ? "HIFO" : "FIFO";
 }
 
+export const ALPACA_DEFAULT_MIN_ORDER_NOTIONAL_USD = 5;
+export const IBKR_DEFAULT_MIN_ORDER_NOTIONAL_USD = 250;
+export const IBKR_PRO_TIERED_MIN_COMMISSION_USD = 0.35;
+export const IBKR_PRO_TIERED_PER_SHARE_USD = 0.0035;
+
+export function defaultMinOrderNotionalForBroker(broker: BrokerType): number {
+  return broker === "IBKR"
+    ? IBKR_DEFAULT_MIN_ORDER_NOTIONAL_USD
+    : ALPACA_DEFAULT_MIN_ORDER_NOTIONAL_USD;
+}
+
+export function defaultCommissionPerOrderForBroker(broker: BrokerType): number {
+  return broker === "IBKR" ? IBKR_PRO_TIERED_MIN_COMMISSION_USD : 0;
+}
+
+/**
+ * Estimate single-order US equity brokerage commission.
+ *   - Alpaca: $0.00
+ *   - IBKR Pro Tiered: max($0.35, $0.0035 * shares), capped at 1% of trade value (min $0.01)
+ */
+export function estimateOrderCommissionUsd(
+  notionalUsd: number,
+  qty: number,
+  broker: BrokerType,
+  minPerOrderUsd = defaultCommissionPerOrderForBroker(broker)
+): number {
+  if (broker !== "IBKR" || minPerOrderUsd <= 0 || notionalUsd <= 0) return 0;
+  const raw = Math.max(minPerOrderUsd, Math.abs(qty) * IBKR_PRO_TIERED_PER_SHARE_USD);
+  const capped = Math.min(raw, Math.max(0.01, notionalUsd * 0.01));
+  return Math.round(capped * 100) / 100;
+}
+
 export type WashSaleLockType = "LOSS_SALE_BUY_LOCK" | "RECENT_BUY_SELL_GUARD";
 
 export type WashSaleLockSource = "DB" | "LOCAL" | "CLOUD" | "ALPACA_FILL" | "IBKR_FILL";
@@ -129,8 +161,12 @@ export interface IndexChangeItem {
 
 export interface EngineConfig {
   benchmark: Benchmark;
+  /** Brokerage type: ALPACA ($0 commission, $5 min order) or IBKR (Pro Tiered $0.35 min, $250 min order) */
+  brokerType?: BrokerType;
   /** Broker lot depletion method: FIFO (Alpaca default) or HIFO (IBKR default) */
   lotAccountingMethod?: LotAccountingMethod;
+  /** Estimated minimum commission per order in USD (default $0 for Alpaca, $0.35 for IBKR Pro Tiered) */
+  commissionPerOrderUsd?: number;
   /** L1 portfolio drift trigger (default 0.025 = 2.5%) */
   driftThresholdPct?: number;
   tlhEnabled?: boolean;
@@ -174,7 +210,9 @@ export interface EngineConfig {
 
 export interface ResolvedEngineConfig {
   benchmark: Benchmark;
+  brokerType: BrokerType;
   lotAccountingMethod: LotAccountingMethod;
+  commissionPerOrderUsd: number;
   driftThresholdPct: number;
   tlhEnabled: boolean;
   avoidTaxableGains: boolean;
@@ -239,6 +277,8 @@ export interface TradePlan {
   totalBoughtUsd: number;
   estimatedHarvestedLossUsd: number;
   estimatedTaxSavingsUsd: number;
+  /** Estimated total brokerage commission across approved orders ($0 for Alpaca, Pro Tiered est. for IBKR) */
+  estimatedCommissionUsd: number;
 }
 
 export interface ActiveLockSummaryRow {

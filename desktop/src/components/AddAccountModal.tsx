@@ -221,11 +221,13 @@ export const AddAccountModal: React.FC<Props> = ({ onAdded, onClose }) => {
                   gap: 10,
                 }}
               >
-                <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
-                  <strong>IBKR Setup (Retail Individual Accounts):</strong> Run IBKR's local{" "}
-                  <code>Client Portal Gateway</code>, sign in with 2FA, and enable{" "}
-                  <strong>Global (Trade in Fractions)</strong> +{" "}
-                  <strong>Tax Optimizer → Highest Cost (HIFO)</strong> in IBKR Client Portal.
+                <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.55 }}>
+                  <strong>IBKR Setup (Requires IBKR Pro · Tiered Pricing):</strong> IBKR Lite blocks API
+                  orders — switch to <strong>IBKR Pro → Tiered</strong> (~$0.35/order min vs. $1.00 Fixed) in
+                  IBKR Account Settings. Run IBKR&rsquo;s local <code>Client Portal Gateway</code>, sign in
+                  with 2FA, enable <strong>United States (Trade in Fractions)</strong>, and set{" "}
+                  <strong>Tax Optimizer → Highest Cost (HIFO)</strong>. EasyBasket automatically applies a{" "}
+                  <strong>$250 minimum order floor</strong> for IBKR to prevent small-order commission bleed.
                 </div>
 
                 <div>
