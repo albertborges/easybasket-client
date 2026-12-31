@@ -1,4 +1,4 @@
-name: EasyBasket Desktop & Engine Release
+name: EasyBasket Client & Engine Release
 
 on:
   push:

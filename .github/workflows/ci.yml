@@ -1,4 +1,4 @@
-name: EasyBasket Desktop CI
+name: EasyBasket Client CI
 
 on:
   pull_request:
@@ -24,7 +24,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: easybasket-desktop-${{ github.workflow }}-${{ github.ref }}
+  group: easybasket-client-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

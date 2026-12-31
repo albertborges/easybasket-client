@@ -5,8 +5,8 @@ Thank you for your interest in improving EasyBasket!
 ## Local Setup
 
 ```bash
-git clone https://github.com/albertborges/easybasket-desktop.git
-cd easybasket-desktop
+git clone https://github.com/albertborges/easybasket-client.git
+cd easybasket-client
 npm run install:all
 npm run build
 npm test

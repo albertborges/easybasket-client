@@ -1,6 +1,6 @@
-# EasyBasket Desktop & Direct-Indexing Engine
+# EasyBasket Client & Direct-Indexing Engine
 
-[![EasyBasket Desktop CI](https://github.com/albertborges/easybasket-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/albertborges/easybasket-desktop/actions/workflows/ci.yml)
+[![EasyBasket Client CI](https://github.com/albertborges/easybasket-client/actions/workflows/ci.yml/badge.svg)](https://github.com/albertborges/easybasket-client/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
 **Local-first direct indexing and tax-loss harvesting (TLH) for individual investors.**
@@ -23,7 +23,7 @@ Asking investors to connect brokerage API keys requires verifiable trust. This r
 ## Repository Architecture
 
 ```text
-easybasket-desktop/
+easybasket-client/
 ├── packages/engine/              # @easybasket/engine — zero-runtime-dependency math & brokerage core
 │   ├── src/
 │   │   ├── covariance.ts         # Ledoit-Wolf shrunk covariance & sector factor risk model

@@ -1,12 +1,12 @@
 {
-  "name": "easybasket-desktop-workspace",
+  "name": "easybasket-client-workspace",
   "version": "1.0.0",
   "private": true,
-  "description": "EasyBasket Open-Source Desktop Client & Deterministic Direct-Indexing / Tax-Loss Harvesting Engine",
+  "description": "EasyBasket Open-Source Client Apps (Desktop & future Mobile) & Deterministic Direct-Indexing / Tax-Loss Harvesting Engine",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "https://github.com/albertborges/easybasket-desktop.git"
+    "url": "https://github.com/albertborges/easybasket-client.git"
   },
   "scripts": {
     "install:all": "npm --prefix packages/engine install && npm --prefix desktop install",
