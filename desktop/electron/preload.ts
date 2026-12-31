@@ -78,8 +78,8 @@ export const easybasketBridge = {
       washSaleBufferDays?: number;
     }
   ) => invokeClean("accounts:update", { accountId, patch }),
-  updateLocalKey: (accountId: string, apiKey: string, apiSecret: string) =>
-    invokeClean("accounts:update-local-key", { accountId, apiKey, apiSecret }),
+  updateLocalKey: (accountId: string, apiKey: string, apiSecret: string, syncToCloud = false) =>
+    invokeClean("accounts:update-local-key", { accountId, apiKey, apiSecret, syncToCloud }),
   deleteAccount: (accountId: string) => invokeClean("accounts:delete", { accountId }),
 
   // Auto-Rebalance Enable (Alpaca only: re-prompt key -> AWS Secrets Manager) & Disable (ForceDelete confirmation)

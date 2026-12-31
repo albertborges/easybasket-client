@@ -330,7 +330,15 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
 
   ipcMain.handle(
     "accounts:update-local-key",
-    async (_e, { accountId, apiKey, apiSecret }: { accountId: string; apiKey: string; apiSecret: string }) => {
+    async (
+      _e,
+      {
+        accountId,
+        apiKey,
+        apiSecret,
+        syncToCloud = false,
+      }: { accountId: string; apiKey: string; apiSecret: string; syncToCloud?: boolean }
+    ) => {
       const sess = requireSession();
       const acct = vault.getAccountPublic(sess.userId, accountId);
       if (!acct) throw new Error("Account not found.");
@@ -340,17 +348,36 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
       if (!apiKey?.trim() || !apiSecret?.trim()) {
         throw new Error("Alpaca API Key ID and Secret Key are required.");
       }
-      const client = new AlpacaClient(apiKey.trim(), apiSecret.trim(), acct.isPaper);
+      const trimmedKey = apiKey.trim();
+      const trimmedSecret = apiSecret.trim();
+      const client = new AlpacaClient(trimmedKey, trimmedSecret, acct.isPaper);
       const info = await client.getAccount();
+
+      let syncedToCloud = false;
+      if (syncToCloud && acct.autoRebalanceEnabled) {
+        const cfg = getAuthConfig();
+        if (!cfg.apiUrl || sess.isLocalDevSession) {
+          throw new Error(
+            "Updating the cloud key requires a connected EasyBasket backend. Uncheck 'Also update cloud key' to update locally only."
+          );
+        }
+        await callBackendApi("POST", `/accounts/${accountId}/auto-rebalance/enable`, {
+          confirmed_server_storage: true,
+          api_key: trimmedKey,
+          api_secret: trimmedSecret,
+        });
+        syncedToCloud = true;
+      }
+
       const updated = vault.updateLocalKeys(
         sess.userId,
         accountId,
-        apiKey.trim(),
-        apiSecret.trim(),
+        trimmedKey,
+        trimmedSecret,
         info.account_number
       );
       if (!updated) throw new Error("Account not found.");
-      return { account: updated };
+      return { account: updated, syncedToCloud };
     }
   );
 

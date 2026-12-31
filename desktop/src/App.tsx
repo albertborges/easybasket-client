@@ -12,6 +12,7 @@ import { EnableAutoRebalanceModal } from "./components/EnableAutoRebalanceModal"
 import { DisableAutoRebalanceModal } from "./components/DisableAutoRebalanceModal";
 import { RebalancePreviewModal } from "./components/RebalancePreviewModal";
 import { FeedbackModal } from "./components/FeedbackModal";
+import { UpdateApiKeyModal } from "./components/UpdateApiKeyModal";
 import { formatUserError } from "./utils/formatError";
 import type {
   AccountConfig,
@@ -42,6 +43,7 @@ export default function App() {
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const [showUpdateApiKey, setShowUpdateApiKey] = useState(false);
   const [showEnableAuto, setShowEnableAuto] = useState(false);
   const [disableConfirmation, setDisableConfirmation] = useState<{
     accountLabel: string;
@@ -262,6 +264,7 @@ export default function App() {
           loading={loadingPortfolio}
           onRefresh={refreshPortfolioAndTlh}
           onClickRebalance={handlePreviewRebalance}
+          onOpenUpdateApiKey={() => setShowUpdateApiKey(true)}
           onToggleAutoRebalance={handleToggleAutoRebalance}
           onRenameAccount={handleRenameAccount}
         />
@@ -439,6 +442,24 @@ export default function App() {
             );
           }}
           onClose={() => setShowAddAccount(false)}
+        />
+      )}
+
+      {showUpdateApiKey && selectedAccount && selectedAccount.brokerType === "ALPACA" && (
+        <UpdateApiKeyModal
+          account={selectedAccount}
+          onUpdated={async (updated, syncedToCloud) => {
+            setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+            setShowUpdateApiKey(false);
+            setErrorBanner(null);
+            setStatusToast(
+              syncedToCloud
+                ? `Updated Alpaca API keys for "${updated.label}" locally (OS Keychain) and in AWS Secrets Manager.`
+                : `Updated local Alpaca API key for "${updated.label}" in OS Keychain.`
+            );
+            await refreshPortfolioAndTlh();
+          }}
+          onClose={() => setShowUpdateApiKey(false)}
         />
       )}
 

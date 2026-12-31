@@ -307,7 +307,12 @@ declare global {
         sleeveCashBudgetUsd?: number | null;
       }) => Promise<{ account: AccountConfig }>;
       updateAccountSettings: (accountId: string, patch: Partial<AccountConfig>) => Promise<{ account: AccountConfig }>;
-      updateLocalKey: (accountId: string, apiKey: string, apiSecret: string) => Promise<{ account: AccountConfig }>;
+      updateLocalKey: (
+        accountId: string,
+        apiKey: string,
+        apiSecret: string,
+        syncToCloud?: boolean
+      ) => Promise<{ account: AccountConfig; syncedToCloud?: boolean }>;
       deleteAccount: (accountId: string) => Promise<{ deleted: boolean; accountId: string }>;
       enableAutoRebalance: (payload: {
         accountId: string;

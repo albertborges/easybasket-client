@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { RefreshCw, Scale, ShieldCheck, Cloud, Pencil, Check, X } from "lucide-react";
+import { RefreshCw, Scale, ShieldCheck, Cloud, KeyRound, Pencil, Check, X } from "lucide-react";
 import { InfoTooltip } from "./InfoTooltip";
 import { BENCHMARK_LABELS, type AccountConfig, type DriftSummary } from "../types";
 
@@ -9,6 +9,7 @@ interface Props {
   loading: boolean;
   onRefresh: () => void;
   onClickRebalance: () => void;
+  onOpenUpdateApiKey: () => void;
   onToggleAutoRebalance: (nextEnabled: boolean) => void;
   onRenameAccount: (accountId: string, newLabel: string) => Promise<void>;
 }
@@ -19,6 +20,7 @@ export const TopBar: React.FC<Props> = ({
   loading,
   onRefresh,
   onClickRebalance,
+  onOpenUpdateApiKey,
   onToggleAutoRebalance,
   onRenameAccount,
 }) => {
@@ -170,8 +172,19 @@ export const TopBar: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* UPPER-RIGHT CONTROLS: Refresh, Manual Rebalance Button (disabled when Auto ON), and Auto-Rebalance Toggle */}
-      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+      {/* UPPER-RIGHT CONTROLS: API Keys, Refresh, Manual Rebalance Button (disabled when Auto ON), and Auto-Rebalance Toggle */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        {!isIbkr && (
+          <button
+            className="btn btn-secondary"
+            onClick={onOpenUpdateApiKey}
+            title="Update or rotate Alpaca API keys for this account"
+          >
+            <KeyRound size={14} />
+            API Keys
+          </button>
+        )}
+
         <button className="btn btn-secondary" onClick={onRefresh} disabled={loading} title="Refresh portfolio & tax lots">
           <RefreshCw size={14} className={loading ? "spin" : ""} />
           {loading ? "Syncing..." : "Refresh"}
