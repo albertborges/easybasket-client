@@ -1,0 +1,120 @@
+name: EasyBasket Desktop CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      build_installers:
+        description: "Package macOS (.dmg/.zip) and Windows (.exe) Electron installers"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      publish_release:
+        type: boolean
+        default: false
+      build_installers:
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: easybasket-desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast Linux quality gate — runs on every PR, push to main, and release tag
+  test-and-verify:
+    name: Build & Test Engine (IRS Sec 1091 Backtest) + Desktop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build & test @easybasket/engine
+        working-directory: packages/engine
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Build & test Electron + React desktop app
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+  # macOS + Windows installer packaging — ONLY runs on release tags or explicit manual dispatch
+  # to keep routine PRs/pushes fast and avoid 10x macOS runner billing.
+  build-electron:
+    name: Package Electron Installers (${{ matrix.os }})
+    needs: [test-and-verify]
+    if: >-
+      (github.event_name == 'workflow_call' && inputs.build_installers == true) ||
+      (github.event_name == 'workflow_dispatch' && inputs.build_installers == true)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform_flag: --mac
+            artifact_name: easybasket-macos
+          - os: windows-latest
+            platform_flag: --win
+            artifact_name: easybasket-windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build @easybasket/engine
+        working-directory: packages/engine
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build & package EasyBasket Desktop (${{ matrix.platform_flag }})
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder ${{ matrix.platform_flag }} --publish never
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach installers to GitHub Release
+        if: inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+          generate_release_notes: true

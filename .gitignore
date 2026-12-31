@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & packaging outputs
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+*.tgz
+
+# Local environment & secrets (NEVER commit credentials)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,47 @@
+name: EasyBasket Desktop & Engine Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "engine-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  # Pack & publish @easybasket/engine tarball on both `v*` and `engine-v*` tags (cheap Linux runner)
+  publish-engine-tarball:
+    name: Pack & Attach @easybasket/engine Tarball
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build, test, and pack @easybasket/engine
+        working-directory: packages/engine
+        run: |
+          npm ci
+          npm run build
+          npm test
+          npm pack
+
+      - name: Attach @easybasket/engine tarball to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packages/engine/easybasket-engine-*.tgz
+          generate_release_notes: true
+
+  # Full macOS + Windows desktop installers ONLY on app release tags (`v*`, not `engine-v*`)
+  release-desktop-installers:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+    with:
+      publish_release: true
+      build_installers: true
+    secrets: inherit
