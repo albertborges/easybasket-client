@@ -256,17 +256,30 @@ export function reconcileTaxLotsWithPositions(
     let tLots = byTicker.get(ticker) ?? [];
 
     // Self-heal legacy/unpriced placeholder $100.00 lots (created when a new-ticker market BUY
-    // was logged before the broker returned `filled_avg_price`): replace with authoritative
-    // broker `avgEntryPrice` & `qty` while preserving original `acquiredAt` date for FIFO.
-    if (
+    // was logged before the broker returned `filled_avg_price`, including any residual synthetic
+    // INITIAL lot created alongside it): replace with authoritative broker `avgEntryPrice` & `qty`
+    // while preserving the original non-synthetic `acquiredAt` date for FIFO.
+    const hasPoisonedPlaceholder =
       tLots.length > 0 &&
       pos.avgEntryPrice > 0 &&
       Math.abs(pos.avgEntryPrice - 100) / pos.avgEntryPrice > 0.03 &&
-      tLots.every((l) => Math.abs(l.costBasisPerShare - 100) < 1e-6)
-    ) {
-      const earliestAcquired = tLots.reduce(
+      tLots.some(
+        (l) =>
+          Math.abs(l.costBasisPerShare - 100) < 1e-6 &&
+          l.source !== "EXTERNAL_SYNC"
+      ) &&
+      tLots.every(
+        (l) =>
+          (Math.abs(l.costBasisPerShare - 100) < 1e-6 && l.source !== "EXTERNAL_SYNC") ||
+          l.source === "INITIAL"
+      );
+
+    if (hasPoisonedPlaceholder) {
+      const nonInitial = tLots.filter((l) => l.source !== "INITIAL");
+      const dateSource = nonInitial.length > 0 ? nonInitial : tLots;
+      const earliestAcquired = dateSource.reduce(
         (minDt, l) => (l.acquiredAt < minDt ? l.acquiredAt : minDt),
-        tLots[0].acquiredAt
+        dateSource[0].acquiredAt
       );
       tLots = [
         {
@@ -275,8 +288,8 @@ export function reconcileTaxLotsWithPositions(
           costBasisPerShare: pos.avgEntryPrice,
           remainingQty: pos.qty,
           originalQty: pos.qty,
-          source: tLots[0].source ?? "REBALANCE",
-          orderId: tLots[0].orderId,
+          source: dateSource[0].source ?? "REBALANCE",
+          orderId: dateSource[0].orderId,
         },
       ];
     }

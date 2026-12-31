@@ -92,19 +92,20 @@ describe("Broker-Aligned Tax-Lot Ledger (FIFO for Alpaca vs HIFO for IBKR)", () 
     expect(res.remainingLots[0].remainingQty).toBeCloseTo(5, 6);
   });
 
-  it("self-heals legacy $100 placeholder cost-basis lots using live broker avgEntryPrice", () => {
+  it("self-heals legacy $100 placeholder cost-basis lots (and paired synthetic INITIAL residual lots) using live broker avgEntryPrice", () => {
     const staleLots: TaxLot[] = [
-      { ticker: "BKNG", acquiredAt: "2026-12-30", costBasisPerShare: 100, remainingQty: 11.44 },
+      { ticker: "PLTR", acquiredAt: "2025-12-30", costBasisPerShare: 445.0, remainingQty: 3.75, source: "INITIAL" },
+      { ticker: "PLTR", acquiredAt: "2026-12-30", costBasisPerShare: 100, remainingQty: 8.0, source: "REBALANCE" },
     ];
     const healed = reconcileTaxLotsWithPositions(
       staleLots,
-      [{ ticker: "BKNG", qty: 0.35, marketValue: 1750, currentPrice: 5000, avgEntryPrice: 5010 }],
+      [{ ticker: "PLTR", qty: 11.75, marketValue: 2115, currentPrice: 180, avgEntryPrice: 181.5 }],
       "2026-12-31",
       "FIFO"
     );
     expect(healed).toHaveLength(1);
     expect(healed[0].acquiredAt).toBe("2026-12-30");
-    expect(healed[0].costBasisPerShare).toBeCloseTo(5010, 4);
-    expect(healed[0].remainingQty).toBeCloseTo(0.35, 6);
+    expect(healed[0].costBasisPerShare).toBeCloseTo(181.5, 4);
+    expect(healed[0].remainingQty).toBeCloseTo(11.75, 6);
   });
 });
