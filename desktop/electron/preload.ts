@@ -94,10 +94,16 @@ export const easybasketBridge = {
 
   // Local Portfolio Rendering, Drift Analysis, Tax-Lot Ledger, Manual Rebalance & TLH
   fetchPortfolio: (accountId: string) => invokeClean("portfolio:fetch", { accountId }),
-  previewRebalance: (accountId: string, forceRebalance: boolean) =>
-    invokeClean("rebalance:preview", { accountId, forceRebalance }),
-  executeLocalRebalance: (accountId: string, forceRebalance: boolean) =>
-    invokeClean("rebalance:execute-local", { accountId, forceRebalance }),
+  previewRebalance: (
+    accountId: string,
+    forceRebalance: boolean,
+    overrides?: { overrideTaxLocked?: boolean; overrideWashSaleGuard?: boolean }
+  ) => invokeClean("rebalance:preview", { accountId, forceRebalance, overrides }),
+  executeLocalRebalance: (
+    accountId: string,
+    forceRebalance: boolean,
+    overrides?: { overrideTaxLocked?: boolean; overrideWashSaleGuard?: boolean }
+  ) => invokeClean("rebalance:execute-local", { accountId, forceRebalance, overrides }),
 
   // TLH Totals & Cross-Account 31-Day Wash-Sale Lockouts
   getTlhSummary: (accountId?: string) => invokeClean("tlh:summary", { accountId }),

@@ -1,27 +1,52 @@
 import React, { useState } from "react";
-import { Scale, ShieldAlert, CheckCircle2, X } from "lucide-react";
+import { AlertTriangle, Scale, ShieldAlert, CheckCircle2, X } from "lucide-react";
 import { formatUserError } from "../utils/formatError";
-import type { RebalancePlan } from "../types";
+import type { ManualRebalanceOverrides, RebalancePlan } from "../types";
 
 interface Props {
   accountLabel: string;
   plan: RebalancePlan;
-  onExecute: () => Promise<void>;
+  overrides: ManualRebalanceOverrides;
+  refreshingPreview?: boolean;
+  onChangeOverrides: (next: ManualRebalanceOverrides) => Promise<void>;
+  onExecute: (overrides: ManualRebalanceOverrides) => Promise<void>;
   onClose: () => void;
 }
 
 const fmtUsd = (v: number) =>
   v.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
 
-export const RebalancePreviewModal: React.FC<Props> = ({ accountLabel, plan, onExecute, onClose }) => {
+export const RebalancePreviewModal: React.FC<Props> = ({
+  accountLabel,
+  plan,
+  overrides,
+  refreshingPreview = false,
+  onChangeOverrides,
+  onExecute,
+  onClose,
+}) => {
   const [executing, setExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const hasTaxLockedSkips = Boolean(plan.skippedGainTrims && plan.skippedGainTrims.length > 0);
+  const hasWashSaleBlocks = plan.blockedByWashSale.length > 0;
+  const anyOverrideActive = Boolean(overrides.overrideTaxLocked || overrides.overrideWashSaleGuard);
+  const showOverrideControls = hasTaxLockedSkips || hasWashSaleBlocks || anyOverrideActive;
+
+  const handleToggleOverride = async (key: keyof ManualRebalanceOverrides, checked: boolean) => {
+    setError(null);
+    try {
+      await onChangeOverrides({ ...overrides, [key]: checked });
+    } catch (err) {
+      setError(formatUserError(err));
+    }
+  };
 
   const handleRun = async () => {
     setError(null);
     setExecuting(true);
     try {
-      await onExecute();
+      await onExecute(overrides);
     } catch (err) {
       setError(formatUserError(err));
       setExecuting(false);
@@ -156,6 +181,62 @@ export const RebalancePreviewModal: React.FC<Props> = ({ accountLabel, plan, onE
             </div>
           )}
 
+          {showOverrideControls && (
+            <div
+              style={{
+                background: anyOverrideActive ? "rgba(245, 158, 11, 0.10)" : "var(--surface-2)",
+                border: `1px solid ${anyOverrideActive ? "rgba(245, 158, 11, 0.55)" : "var(--border)"}`,
+                borderRadius: 10,
+                padding: "11px 13px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, color: anyOverrideActive ? "#fbbf24" : "var(--text)" }}>
+                  <AlertTriangle size={14} color="#fbbf24" />
+                  Manual Guard Overrides (This Rebalance Only)
+                </div>
+                {refreshingPreview && (
+                  <span style={{ fontSize: 11.5, color: "var(--muted)" }}>Recalculating preview…</span>
+                )}
+              </div>
+
+              {(hasTaxLockedSkips || overrides.overrideTaxLocked) && (
+                <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(overrides.overrideTaxLocked)}
+                    disabled={refreshingPreview || executing}
+                    onChange={(e) => handleToggleOverride("overrideTaxLocked", e.target.checked)}
+                    style={{ width: 15, height: 15, marginTop: 2 }}
+                  />
+                  <span>
+                    <strong>Override Tax-Locked (&ldquo;Never Sell Winners&rdquo;):</strong> Allow trimming appreciated
+                    overweight stocks now (may trigger taxable capital gains).
+                  </span>
+                </label>
+              )}
+
+              {(hasWashSaleBlocks || overrides.overrideWashSaleGuard) && (
+                <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(overrides.overrideWashSaleGuard)}
+                    disabled={refreshingPreview || executing}
+                    onChange={(e) => handleToggleOverride("overrideWashSaleGuard", e.target.checked)}
+                    style={{ width: 15, height: 15, marginTop: 2 }}
+                  />
+                  <span>
+                    <strong>Override 31-Day Wash-Sale Guard:</strong> Proceed with loss sells despite recent buys
+                    within 31 days (IRS Sec. 1091 may disallow/defer those tax losses).
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
+
           {plan.orders.length === 0 ? (
             plan.skippedGainTrims?.length || plan.blockedByWashSale.length || plan.blockedByPdtGuard?.length ? (
               <div className="banner-warning">
@@ -213,10 +294,19 @@ export const RebalancePreviewModal: React.FC<Props> = ({ accountLabel, plan, onE
           </button>
           <button
             className="btn btn-primary"
-            disabled={!plan.shouldExecute || plan.orders.length === 0 || executing}
+            disabled={!plan.shouldExecute || plan.orders.length === 0 || executing || refreshingPreview}
             onClick={handleRun}
+            style={
+              anyOverrideActive
+                ? { background: "#d97706", borderColor: "#f59e0b", color: "#fff" }
+                : undefined
+            }
           >
-            {executing ? "Submitting Orders Locally..." : `Execute ${plan.orders.length} Orders Locally`}
+            {executing
+              ? "Submitting Orders Locally..."
+              : anyOverrideActive
+                ? `Override & Execute ${plan.orders.length} Orders Locally`
+                : `Execute ${plan.orders.length} Orders Locally`}
           </button>
         </div>
       </div>

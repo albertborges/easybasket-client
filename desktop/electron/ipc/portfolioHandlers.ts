@@ -7,6 +7,7 @@ import * as crypto from "crypto";
 import { ipcMain } from "electron";
 import {
   MIN_SAFE_BUFFER_DAYS,
+  WashSaleGuard,
   addDaysIso,
   applySleeveTradesToCashBalance,
   canonicalGroup,
@@ -35,11 +36,17 @@ import {
 } from "../brokerRuntime";
 import type { LocalKeyVault, LocalRebalanceEvent, LocalWashSaleLock } from "../keyVault";
 
+export interface ManualRebalanceOverrides {
+  overrideTaxLocked?: boolean;
+  overrideWashSaleGuard?: boolean;
+}
+
 async function buildLivePlanForAccount(
   vault: LocalKeyVault,
   userId: string,
   accountId: string,
-  forceRebalance: boolean
+  forceRebalance: boolean,
+  overrides?: ManualRebalanceOverrides
 ) {
   const acct = vault.getAccountPublic(userId, accountId);
   const keys = vault.getDecryptedKeys(userId, accountId);
@@ -69,7 +76,9 @@ async function buildLivePlanForAccount(
     syncAndBuildSleeveView(vault, acct, client, positions, liveCash, today),
     collectAccountSameDayActivity(vault, userId, accountId, client, today),
   ]);
-  const guard = buildWashSaleGuard(allLocks, acct.washSaleBufferDays);
+  const guard = overrides?.overrideWashSaleGuard
+    ? new WashSaleGuard([], Math.max(MIN_SAFE_BUFFER_DAYS, acct.washSaleBufferDays))
+    : buildWashSaleGuard(allLocks, acct.washSaleBufferDays);
 
   const enginePlan = planRebalanceAndTlh({
     accountId,
@@ -90,7 +99,7 @@ async function buildLivePlanForAccount(
       lotAccountingMethod: acct.lotAccountingMethod,
       driftThresholdPct: acct.driftThresholdPct,
       tlhEnabled: acct.tlhEnabled,
-      avoidTaxableGains: acct.avoidTaxableGains ?? true,
+      avoidTaxableGains: overrides?.overrideTaxLocked ? false : (acct.avoidTaxableGains ?? true),
       blockSameDayRoundTrips: true,
       tlhMinLossPct: acct.tlhMinLossPct,
       tlhMinLossDollars: acct.tlhMinLossDollars,
@@ -98,7 +107,24 @@ async function buildLivePlanForAccount(
     },
   });
 
-  return { acct, client, today, allLocks, taxLots: sleeveView.taxLots, sleeveView, enginePlan };
+  const accountLabelsById = new Map(
+    vault.listAccounts(userId).map((a) => [a.id, a.label])
+  );
+  const livePriceByTicker = new Map(
+    positions.map((p) => [p.ticker.toUpperCase(), p.currentPrice])
+  );
+
+  return {
+    acct,
+    client,
+    today,
+    allLocks,
+    taxLots: sleeveView.taxLots,
+    sleeveView,
+    enginePlan,
+    accountLabelsById,
+    livePriceByTicker,
+  };
 }
 
 export function registerPortfolioHandlers(vault: LocalKeyVault): void {
@@ -192,21 +218,39 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
   // ── Preview & Execute Manual Local Rebalance + FIFO/HIFO TLH ────────────────
   ipcMain.handle(
     "rebalance:preview",
-    async (_e, { accountId, forceRebalance }: { accountId: string; forceRebalance: boolean }) => {
+    async (
+      _e,
+      {
+        accountId,
+        forceRebalance,
+        overrides,
+      }: { accountId: string; forceRebalance: boolean; overrides?: ManualRebalanceOverrides }
+    ) => {
       const sess = requireSession();
-      const { allLocks, enginePlan } = await buildLivePlanForAccount(
+      const { allLocks, enginePlan, accountLabelsById } = await buildLivePlanForAccount(
         vault,
         sess.userId,
         accountId,
-        forceRebalance
+        forceRebalance,
+        overrides
       );
-      return { plan: toUiRebalancePlan(enginePlan), activeWashSaleLocks: allLocks };
+      return {
+        plan: toUiRebalancePlan(enginePlan, accountLabelsById),
+        activeWashSaleLocks: allLocks,
+      };
     }
   );
 
   ipcMain.handle(
     "rebalance:execute-local",
-    async (_e, { accountId, forceRebalance }: { accountId: string; forceRebalance: boolean }) => {
+    async (
+      _e,
+      {
+        accountId,
+        forceRebalance,
+        overrides,
+      }: { accountId: string; forceRebalance: boolean; overrides?: ManualRebalanceOverrides }
+    ) => {
       const sess = requireSession();
       const existing = vault.getAccountPublic(sess.userId, accountId);
       if (!existing) throw new Error("Account not found.");
@@ -216,13 +260,22 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
         );
       }
 
-      const { acct, client, today, taxLots, enginePlan } = await buildLivePlanForAccount(
+      const {
+        acct,
+        client,
+        today,
+        taxLots,
+        enginePlan,
+        accountLabelsById,
+        livePriceByTicker,
+      } = await buildLivePlanForAccount(
         vault,
         sess.userId,
         accountId,
-        forceRebalance
+        forceRebalance,
+        overrides
       );
-      const plan = toUiRebalancePlan(enginePlan);
+      const plan = toUiRebalancePlan(enginePlan, accountLabelsById);
 
       if (!plan.shouldExecute) {
         return { executed: false, plan };
@@ -293,17 +346,25 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
             });
           }
         } else if (order.action === "BUY") {
-          const cur = lotsByTicker.get(order.ticker) ?? [];
-          cur.push({
-            ticker: order.ticker,
-            acquiredAt: today,
-            costBasisPerShare: order.refPrice,
-            remainingQty: order.estimatedQty,
-            originalQty: order.estimatedQty,
-            source: plan.estimatedHarvestedLossUsd > 0 ? "TLH_BUY" : "REBALANCE",
-            orderId: resp.id,
-          });
-          lotsByTicker.set(order.ticker, cur);
+          // Only record an immediate BUY lot when we have a real broker fill or live position price
+          // (never persist placeholder $100 basis for newly opened tickers; next sync reconciles real fills).
+          const filledPx = Number(resp.filled_avg_price || 0);
+          const knownPx = filledPx > 0 ? filledPx : (livePriceByTicker.get(order.ticker.toUpperCase()) ?? 0);
+          const filledQty = Number(resp.filled_qty || 0);
+          if (knownPx > 0) {
+            const qtyToRecord = filledQty > 0 ? filledQty : order.notionalUsd / knownPx;
+            const cur = lotsByTicker.get(order.ticker) ?? [];
+            cur.push({
+              ticker: order.ticker,
+              acquiredAt: today,
+              costBasisPerShare: knownPx,
+              remainingQty: qtyToRecord,
+              originalQty: qtyToRecord,
+              source: plan.estimatedHarvestedLossUsd > 0 ? "TLH_BUY" : "REBALANCE",
+              orderId: resp.id,
+            });
+            lotsByTicker.set(order.ticker, cur);
+          }
 
           newLocks.push({
             id: crypto.randomUUID(),

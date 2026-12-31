@@ -324,7 +324,20 @@ export async function collectAllUserWashSaleLocks(
   return locks;
 }
 
-export function toUiRebalancePlan(plan: TradePlan) {
+export function toUiRebalancePlan(
+  plan: TradePlan,
+  accountLabelsById?: Map<string, string>
+) {
+  const formatReason = (reason: string): string => {
+    if (!accountLabelsById || accountLabelsById.size === 0) return reason;
+    let out = reason;
+    for (const [id, label] of accountLabelsById.entries()) {
+      if (id && label && out.includes(id)) {
+        out = out.split(id).join(label);
+      }
+    }
+    return out;
+  };
   return {
     benchmark: plan.benchmark,
     lotAccountingMethod: plan.lotAccountingMethod,
@@ -348,12 +361,12 @@ export function toUiRebalancePlan(plan: TradePlan) {
     blockedByWashSale: plan.rejectedWashSaleOrders.map((r) => ({
       ticker: r.order.ticker,
       action: r.order.action,
-      reason: r.reason,
+      reason: formatReason(r.reason),
     })),
     blockedByPdtGuard: (plan.blockedSameDayRoundTrips || []).map((r) => ({
       ticker: r.order.ticker,
       action: r.order.action,
-      reason: r.reason,
+      reason: formatReason(r.reason),
     })),
     skippedGainTrims: plan.skippedGainTrims.map((s) => ({
       ticker: s.ticker,

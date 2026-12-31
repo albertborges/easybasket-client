@@ -176,6 +176,11 @@ export interface ProposedTrade {
   reason: string;
 }
 
+export interface ManualRebalanceOverrides {
+  overrideTaxLocked?: boolean;
+  overrideWashSaleGuard?: boolean;
+}
+
 export interface RebalancePlan {
   benchmark: Benchmark;
   lotAccountingMethod: LotAccountingMethod;
@@ -326,8 +331,16 @@ declare global {
         message: string;
       }>;
       fetchPortfolio: (accountId: string) => Promise<PortfolioPayload>;
-      previewRebalance: (accountId: string, forceRebalance: boolean) => Promise<{ plan: RebalancePlan; activeWashSaleLocks: WashSaleLock[] }>;
-      executeLocalRebalance: (accountId: string, forceRebalance: boolean) => Promise<{ executed: boolean; event?: RebalanceEvent; plan: RebalancePlan }>;
+      previewRebalance: (
+        accountId: string,
+        forceRebalance: boolean,
+        overrides?: ManualRebalanceOverrides
+      ) => Promise<{ plan: RebalancePlan; activeWashSaleLocks: WashSaleLock[] }>;
+      executeLocalRebalance: (
+        accountId: string,
+        forceRebalance: boolean,
+        overrides?: ManualRebalanceOverrides
+      ) => Promise<{ executed: boolean; event?: RebalanceEvent; plan: RebalancePlan }>;
       getTlhSummary: (accountId?: string) => Promise<TlhSummaryPayload>;
       getWashSaleLocks: () => Promise<{ asOfDate: string; activeLocks: WashSaleLock[] }>;
       getIndexChanges: (benchmark: Benchmark) => Promise<{ constituents: unknown[]; recentChanges: unknown[]; source: string }>;

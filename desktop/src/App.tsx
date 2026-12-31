@@ -17,6 +17,7 @@ import type {
   AccountConfig,
   AuthConfig,
   AuthSession,
+  ManualRebalanceOverrides,
   PortfolioPayload,
   RebalancePlan,
   TlhSummaryPayload,
@@ -49,6 +50,8 @@ export default function App() {
     message: string;
   } | null>(null);
   const [rebalancePreview, setRebalancePreview] = useState<RebalancePlan | null>(null);
+  const [previewOverrides, setPreviewOverrides] = useState<ManualRebalanceOverrides>({});
+  const [refreshingPreview, setRefreshingPreview] = useState(false);
   const [rekeyApiKey, setRekeyApiKey] = useState("");
   const [rekeyApiSecret, setRekeyApiSecret] = useState("");
   const [savingRekey, setSavingRekey] = useState(false);
@@ -147,17 +150,31 @@ export default function App() {
   const handlePreviewRebalance = async () => {
     if (!selectedAccount || selectedAccount.autoRebalanceEnabled) return;
     setErrorBanner(null);
+    const initialOverrides: ManualRebalanceOverrides = {};
+    setPreviewOverrides(initialOverrides);
     try {
-      const { plan } = await window.easybasket.previewRebalance(selectedAccount.id, true);
+      const { plan } = await window.easybasket.previewRebalance(selectedAccount.id, true, initialOverrides);
       setRebalancePreview(plan);
     } catch (err) {
       setErrorBanner(formatUserError(err));
     }
   };
 
-  const handleExecuteLocalRebalance = async () => {
+  const handleChangePreviewOverrides = async (next: ManualRebalanceOverrides) => {
     if (!selectedAccount) return;
-    const res = await window.easybasket.executeLocalRebalance(selectedAccount.id, true);
+    setPreviewOverrides(next);
+    setRefreshingPreview(true);
+    try {
+      const { plan } = await window.easybasket.previewRebalance(selectedAccount.id, true, next);
+      setRebalancePreview(plan);
+    } finally {
+      setRefreshingPreview(false);
+    }
+  };
+
+  const handleExecuteLocalRebalance = async (overrides: ManualRebalanceOverrides) => {
+    if (!selectedAccount) return;
+    const res = await window.easybasket.executeLocalRebalance(selectedAccount.id, true, overrides);
     setRebalancePreview(null);
     if (res.executed && res.event) {
       setStatusToast(
@@ -457,8 +474,14 @@ export default function App() {
         <RebalancePreviewModal
           accountLabel={selectedAccount.label}
           plan={rebalancePreview}
+          overrides={previewOverrides}
+          refreshingPreview={refreshingPreview}
+          onChangeOverrides={handleChangePreviewOverrides}
           onExecute={handleExecuteLocalRebalance}
-          onClose={() => setRebalancePreview(null)}
+          onClose={() => {
+            setRebalancePreview(null);
+            setPreviewOverrides({});
+          }}
         />
       )}
     </div>

@@ -91,4 +91,20 @@ describe("Broker-Aligned Tax-Lot Ledger (FIFO for Alpaca vs HIFO for IBKR)", () 
     expect(res.remainingLots).toHaveLength(1);
     expect(res.remainingLots[0].remainingQty).toBeCloseTo(5, 6);
   });
+
+  it("self-heals legacy $100 placeholder cost-basis lots using live broker avgEntryPrice", () => {
+    const staleLots: TaxLot[] = [
+      { ticker: "BKNG", acquiredAt: "2026-12-30", costBasisPerShare: 100, remainingQty: 11.44 },
+    ];
+    const healed = reconcileTaxLotsWithPositions(
+      staleLots,
+      [{ ticker: "BKNG", qty: 0.35, marketValue: 1750, currentPrice: 5000, avgEntryPrice: 5010 }],
+      "2026-12-31",
+      "FIFO"
+    );
+    expect(healed).toHaveLength(1);
+    expect(healed[0].acquiredAt).toBe("2026-12-30");
+    expect(healed[0].costBasisPerShare).toBeCloseTo(5010, 4);
+    expect(healed[0].remainingQty).toBeCloseTo(0.35, 6);
+  });
 });

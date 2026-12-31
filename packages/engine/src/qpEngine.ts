@@ -441,8 +441,8 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
       preTrackingErrorPct: drift.estimatedTrackingErrorPct,
       postTrackingErrorPct: drift.estimatedTrackingErrorPct,
       orders: [],
-      rejectedWashSaleOrders: preFilteredWashRejects,
-      blockedSameDayRoundTrips,
+      rejectedWashSaleOrders: deduplicateRejectedOrders(preFilteredWashRejects),
+      blockedSameDayRoundTrips: deduplicateRejectedOrders(blockedSameDayRoundTrips),
       skippedGainTrims,
       totalSoldUsd: 0,
       totalBoughtUsd: 0,
@@ -642,8 +642,8 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
     preTrackingErrorPct: roundTo(drift.estimatedTrackingErrorPct, 6),
     postTrackingErrorPct: roundTo(postTe, 6),
     orders: approved,
-    rejectedWashSaleOrders: [...preFilteredWashRejects, ...rejected],
-    blockedSameDayRoundTrips,
+    rejectedWashSaleOrders: deduplicateRejectedOrders([...preFilteredWashRejects, ...rejected]),
+    blockedSameDayRoundTrips: deduplicateRejectedOrders(blockedSameDayRoundTrips),
     skippedGainTrims,
     totalSoldUsd: roundTo(totSoldApproved, 2),
     totalBoughtUsd: roundTo(totBoughtApproved, 2),
@@ -651,4 +651,16 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
     estimatedTaxSavingsUsd: roundTo(approvedHarvestedLoss * cfg.tlhTaxRate, 2),
     estimatedCommissionUsd: roundTo(estimatedCommissionUsd, 2),
   };
+}
+
+function deduplicateRejectedOrders(items: RejectedOrder[]): RejectedOrder[] {
+  const seen = new Set<string>();
+  const out: RejectedOrder[] = [];
+  for (const item of items) {
+    const key = `${item.order.action}:${item.order.ticker.toUpperCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
 }

@@ -64,6 +64,7 @@ export interface AlpacaOrderResponse {
   symbol: string;
   side: string;
   notional?: string;
+  filled_qty?: string;
   filled_avg_price?: string;
   status?: string;
 }

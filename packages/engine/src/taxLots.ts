@@ -254,6 +254,33 @@ export function reconcileTaxLotsWithPositions(
 
   for (const [ticker, pos] of posMap.entries()) {
     let tLots = byTicker.get(ticker) ?? [];
+
+    // Self-heal legacy/unpriced placeholder $100.00 lots (created when a new-ticker market BUY
+    // was logged before the broker returned `filled_avg_price`): replace with authoritative
+    // broker `avgEntryPrice` & `qty` while preserving original `acquiredAt` date for FIFO.
+    if (
+      tLots.length > 0 &&
+      pos.avgEntryPrice > 0 &&
+      Math.abs(pos.avgEntryPrice - 100) / pos.avgEntryPrice > 0.03 &&
+      tLots.every((l) => Math.abs(l.costBasisPerShare - 100) < 1e-6)
+    ) {
+      const earliestAcquired = tLots.reduce(
+        (minDt, l) => (l.acquiredAt < minDt ? l.acquiredAt : minDt),
+        tLots[0].acquiredAt
+      );
+      tLots = [
+        {
+          ticker,
+          acquiredAt: earliestAcquired,
+          costBasisPerShare: pos.avgEntryPrice,
+          remainingQty: pos.qty,
+          originalQty: pos.qty,
+          source: tLots[0].source ?? "REBALANCE",
+          orderId: tLots[0].orderId,
+        },
+      ];
+    }
+
     const trackedQty = tLots.reduce((acc, l) => acc + l.remainingQty, 0);
     const diff = pos.qty - trackedQty;
 
