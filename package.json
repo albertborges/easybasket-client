@@ -17,6 +17,6 @@
     "package:dir": "npm --prefix packages/engine run build && npm --prefix desktop run package:dir",
     "package:mac": "npm --prefix packages/engine run build && npm --prefix desktop run package:mac",
     "package:win": "npm --prefix packages/engine run build && npm --prefix desktop run package:win",
-    "pack:engine": "npm --prefix packages/engine run build && npm --prefix packages/engine pack"
+    "pack:engine": "cd packages/engine && npm run build && npm pack"
   }
 }
