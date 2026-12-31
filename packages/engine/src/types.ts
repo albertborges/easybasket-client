@@ -31,6 +31,41 @@ export const BENCHMARK_METADATA: Record<
 
 export type BrokerType = "ALPACA" | "IBKR";
 
+export type AccountScopeMode = "FULL_ACCOUNT" | "VIRTUAL_SLEEVE";
+
+export interface SleeveConfig {
+  mode: AccountScopeMode;
+  /** Short identifier embedded in Alpaca client_order_id (e.g. "a1b2c3d4") */
+  sleeveTag?: string | null;
+  /** Total dollar capital allocated by user to this virtual sleeve */
+  cashBudgetUsd?: number | null;
+  /** Uninvested sleeve cash remaining (budget - sleeve buys + sleeve sells) */
+  cashBalanceUsd?: number | null;
+}
+
+export interface SleevePortfolioView {
+  mode: AccountScopeMode;
+  sleeveTag: string;
+  /** Positions strictly attributed to this sleeve (external manual shares excluded) */
+  positions: PortfolioPosition[];
+  /** Open tax lots strictly attributed to this sleeve (clamped to live broker qty) */
+  taxLots: TaxLot[];
+  /** Effective deployable cash for this sleeve: clamp(cashBalanceUsd, 0, liveBrokerCash) */
+  cashUsd: number;
+  /** Total sleeve equity (sleeve market value + effective sleeve cash) */
+  sleeveEquityUsd: number;
+  /** Market value of external/manual holdings left untouched in this brokerage account */
+  untouchedExternalValueUsd: number;
+  /** Tickers with external/manual shares outside this sleeve */
+  untouchedExternalTickers: string[];
+  /**
+   * Tickers held BOTH inside this sleeve AND externally in the same broker account.
+   * On Alpaca FIFO, these tickers are protected from TLH/loss-selling so sleeve sells
+   * never accidentally liquidate older low-basis manual lots on Form 1099-B.
+   */
+  overlappingExternalTickers: string[];
+}
+
 /**
  * Broker tax-lot depletion method:
  *   - FIFO: First-In, First-Out (matches Alpaca Retail 1099-B clearing!)

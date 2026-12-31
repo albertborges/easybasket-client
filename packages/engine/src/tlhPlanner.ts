@@ -30,6 +30,12 @@ export interface PlanTlhSellsParams {
   cfg: ResolvedEngineConfig;
   washSaleGuard: WashSaleGuard;
   sameDayBought: Set<string>;
+  /**
+   * Tickers held BOTH in a virtual sleeve AND externally in the same broker account.
+   * On Alpaca FIFO, selling sleeve shares of an overlapping ticker would deplete older
+   * manual lots on Form 1099-B, so TLH skips them to prevent surprise taxable gains.
+   */
+  externalOverlapTickers?: Set<string>;
 }
 
 export interface PlanTlhSellsResult {
@@ -64,6 +70,7 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
     cfg,
     washSaleGuard,
     sameDayBought,
+    externalOverlapTickers,
   } = params;
 
   const proposedSells = new Map<string, ProposedOrder>();
@@ -97,6 +104,13 @@ export function planTlhSells(params: PlanTlhSellsParams): PlanTlhSellsResult {
 
   for (const [t, pos] of sortedPosEntries) {
     if (pos.qty <= 1e-8 || pos.currentPrice <= 0) continue;
+
+    // Virtual Sleeve FIFO Overlap Protection:
+    // On Alpaca FIFO, never TLH-sell a ticker that also has external/manual shares in the
+    // same brokerage account (could deplete older low-basis manual lots on Form 1099-B).
+    if (cfg.lotAccountingMethod === "FIFO" && externalOverlapTickers?.has(t)) {
+      continue;
+    }
 
     const tLots = lotsByTicker.get(t) ?? [
       {

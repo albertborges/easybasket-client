@@ -189,6 +189,9 @@ export const Sidebar: React.FC<Props> = ({
                   <span className="badge badge-muted">{acct.brokerType === "IBKR" ? "IBKR" : "ALPACA"}</span>
                   <span className="badge badge-muted">{acct.lotAccountingMethod}</span>
                   <span className="badge badge-muted">{acct.isPaper ? "PAPER" : "LIVE"}</span>
+                  {acct.sleeveMode === "VIRTUAL_SLEEVE" && (
+                    <span className="badge badge-blue">SLEEVE</span>
+                  )}
                   {acct.autoRebalanceEnabled ? (
                     <span className="badge badge-amber">
                       <Cloud size={10} /> AUTO

@@ -4,6 +4,7 @@ import { InfoTooltip } from "./InfoTooltip";
 import { formatUserError } from "../utils/formatError";
 import type {
   AccountConfig,
+  AccountScopeMode,
   Benchmark,
   BrokerType,
   IbkrGatewayCheckResult,
@@ -31,6 +32,8 @@ export const AddAccountModal: React.FC<Props> = ({ onAdded, onClose }) => {
   const [driftThresholdPct, setDriftThresholdPct] = useState(2.5);
   const [tlhEnabled, setTlhEnabled] = useState(true);
   const [avoidTaxableGains, setAvoidTaxableGains] = useState(true);
+  const [sleeveMode, setSleeveMode] = useState<AccountScopeMode>("FULL_ACCOUNT");
+  const [sleeveCashBudgetUsd, setSleeveCashBudgetUsd] = useState(25000);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +42,7 @@ export const AddAccountModal: React.FC<Props> = ({ onAdded, onClose }) => {
     setBrokerType(next);
     // Align default lot method with each brokerage's native 1099-B clearing!
     setLotMethod(next === "IBKR" ? "HIFO" : "FIFO");
+    if (next === "IBKR") setSleeveMode("FULL_ACCOUNT");
     setError(null);
   };
 
@@ -98,6 +102,11 @@ export const AddAccountModal: React.FC<Props> = ({ onAdded, onClose }) => {
         tlhMinLossPct: 0.02,
         tlhMinLossDollars: 10,
         tlhTaxRate: 0.35,
+        sleeveMode: brokerType === "ALPACA" ? sleeveMode : "FULL_ACCOUNT",
+        sleeveCashBudgetUsd:
+          brokerType === "ALPACA" && sleeveMode === "VIRTUAL_SLEEVE"
+            ? sleeveCashBudgetUsd
+            : null,
       });
       onAdded(res.account);
     } catch (err) {
@@ -208,6 +217,57 @@ export const AddAccountModal: React.FC<Props> = ({ onAdded, onClose }) => {
                     onChange={(e) => setApiSecret(e.target.value)}
                   />
                 </div>
+
+                <div
+                  style={{
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 10,
+                    padding: 12,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <label className="field-label-row">
+                      <span>Alpaca Account Scope</span>
+                      <InfoTooltip
+                        label="Alpaca Account Scope info"
+                        text="Full Account manages 100% of this Alpaca account. Dedicated EasyBasket Sleeve acts as a virtual sub-account: you set a dollar budget (e.g. $25,000), every sleeve order is tagged via client_order_id, and all other stocks & cash in your Alpaca account stay completely untouched."
+                      />
+                    </label>
+                    <select
+                      value={sleeveMode}
+                      onChange={(e) => setSleeveMode(e.target.value as AccountScopeMode)}
+                    >
+                      <option value="FULL_ACCOUNT">Full Brokerage Account (Default)</option>
+                      <option value="VIRTUAL_SLEEVE">
+                        Dedicated EasyBasket Sleeve (Leave Manual Stocks Untouched)
+                      </option>
+                    </select>
+                  </div>
+
+                  {sleeveMode === "VIRTUAL_SLEEVE" && (
+                    <div>
+                      <label className="field-label-row">
+                        <span>Sleeve Capital Budget (USD)</span>
+                        <InfoTooltip
+                          label="Sleeve Capital Budget info"
+                          text="Maximum cash allocated to this EasyBasket sleeve. EasyBasket will never touch stocks bought outside the sleeve, and protects any overlapping manual tickers from Alpaca FIFO loss-selling. You can top up or adjust this budget anytime."
+                        />
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        step={100}
+                        required
+                        value={sleeveCashBudgetUsd}
+                        onChange={(e) => setSleeveCashBudgetUsd(Number(e.target.value))}
+                      />
+                    </div>
+                  )}
+                </div>
               </>
             ) : (
               <div
@@ -227,7 +287,9 @@ export const AddAccountModal: React.FC<Props> = ({ onAdded, onClose }) => {
                   IBKR Account Settings. Run IBKR&rsquo;s local <code>Client Portal Gateway</code>, sign in
                   with 2FA, enable <strong>United States (Trade in Fractions)</strong>, and set{" "}
                   <strong>Tax Optimizer → Highest Cost (HIFO)</strong>. EasyBasket automatically applies a{" "}
-                  <strong>$250 minimum order floor</strong> for IBKR to prevent small-order commission bleed.
+                  <strong>$250 minimum order floor</strong> for IBKR. Want a separate sub-account? Open a free
+                  linked account under <strong>Settings → Open an Additional Account</strong> in IBKR Portal
+                  and pick it below.
                 </div>
 
                 <div>

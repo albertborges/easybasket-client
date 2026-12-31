@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./washSaleGuard";
 export * from "./taxLots";
+export * from "./sleeve";
 export * from "./covariance";
 export * from "./qpSolver";
 export * from "./drift";

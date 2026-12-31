@@ -5,13 +5,14 @@ import { app, safeStorage } from "electron";
 import {
   DEFAULT_IBKR_GATEWAY_URL,
   defaultLotMethodForBroker,
+  type AccountScopeMode,
   type Benchmark,
   type BrokerType,
   type LotAccountingMethod,
   type TaxLot,
 } from "@easybasket/engine";
 
-export type { Benchmark, BrokerType, LotAccountingMethod, TaxLot };
+export type { AccountScopeMode, Benchmark, BrokerType, LotAccountingMethod, TaxLot };
 
 export interface LocalAccountConfig {
   id: string;
@@ -40,6 +41,14 @@ export interface LocalAccountConfig {
   createdAt: string;
   /** True when an Alpaca account's stored OS Keychain ciphertext cannot be decrypted under the current app profile */
   needsLocalKeyReentry?: boolean;
+  /** Account scope: FULL_ACCOUNT (default) or VIRTUAL_SLEEVE (Alpaca virtual sub-account) */
+  sleeveMode?: AccountScopeMode;
+  /** Short tag embedded in Alpaca client_order_id (`eb_s_<tag>_...`) for virtual sleeve isolation */
+  sleeveTag?: string | null;
+  /** Total dollar capital allocated by user to this virtual sleeve */
+  sleeveCashBudgetUsd?: number | null;
+  /** Remaining uninvested cash inside this virtual sleeve */
+  sleeveCashBalanceUsd?: number | null;
 }
 
 interface StoredAccountEntry extends LocalAccountConfig {

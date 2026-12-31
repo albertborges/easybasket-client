@@ -10,7 +10,10 @@ import {
   DEFAULT_IBKR_GATEWAY_URL,
   IbkrClient,
   MIN_SAFE_BUFFER_DAYS,
+  adjustSleeveBudget,
   defaultLotMethodForBroker,
+  deriveSleeveTag,
+  type AccountScopeMode,
   type Benchmark,
   type BrokerType,
   type LotAccountingMethod,
@@ -46,6 +49,10 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
           last_rebalanced_at?: string | null;
           last_drift_pct?: number | null;
           created_at?: string;
+          sleeve_mode?: AccountScopeMode;
+          sleeve_tag?: string | null;
+          sleeve_cash_budget_usd?: number | null;
+          sleeve_cash_balance_usd?: number | null;
         }>;
       }>("GET", "/accounts");
 
@@ -59,9 +66,19 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
               secretDeletedAt: r.secret_deleted_at ?? null,
               lastRebalancedAt: r.last_rebalanced_at ?? null,
               lastDriftPct: r.last_drift_pct ?? undefined,
+              ...(r.sleeve_mode ? { sleeveMode: r.sleeve_mode } : {}),
+              ...(r.sleeve_tag !== undefined ? { sleeveTag: r.sleeve_tag } : {}),
+              ...(r.sleeve_cash_budget_usd !== undefined
+                ? { sleeveCashBudgetUsd: r.sleeve_cash_budget_usd !== null ? Number(r.sleeve_cash_budget_usd) : null }
+                : {}),
+              ...(r.sleeve_cash_balance_usd !== undefined
+                ? { sleeveCashBalanceUsd: r.sleeve_cash_balance_usd !== null ? Number(r.sleeve_cash_balance_usd) : null }
+                : {}),
             });
           } else {
             const broker: BrokerType = r.broker_type === "IBKR" ? "IBKR" : "ALPACA";
+            const sleeveMode: AccountScopeMode =
+              r.sleeve_mode === "VIRTUAL_SLEEVE" ? "VIRTUAL_SLEEVE" : "FULL_ACCOUNT";
             vault.addAccount(
               {
                 id: r.id,
@@ -90,6 +107,16 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
                 lastRebalancedAt: r.last_rebalanced_at ?? null,
                 lastDriftPct: r.last_drift_pct ?? null,
                 createdAt: r.created_at || new Date().toISOString(),
+                sleeveMode,
+                sleeveTag: r.sleeve_tag ?? (sleeveMode === "VIRTUAL_SLEEVE" ? deriveSleeveTag(r.id) : null),
+                sleeveCashBudgetUsd:
+                  r.sleeve_cash_budget_usd !== undefined && r.sleeve_cash_budget_usd !== null
+                    ? Number(r.sleeve_cash_budget_usd)
+                    : null,
+                sleeveCashBalanceUsd:
+                  r.sleeve_cash_balance_usd !== undefined && r.sleeve_cash_balance_usd !== null
+                    ? Number(r.sleeve_cash_balance_usd)
+                    : null,
               },
               "",
               ""
@@ -126,6 +153,8 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
         tlhMinLossPct: number;
         tlhMinLossDollars: number;
         tlhTaxRate: number;
+        sleeveMode?: AccountScopeMode;
+        sleeveCashBudgetUsd?: number | null;
       }
     ) => {
       const sess = requireSession();
@@ -162,8 +191,26 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
         accountNumber = alpacaInfo.account_number;
       }
 
+      const accountId = crypto.randomUUID();
+      const sleeveMode: AccountScopeMode =
+        brokerType === "ALPACA" && payload.sleeveMode === "VIRTUAL_SLEEVE"
+          ? "VIRTUAL_SLEEVE"
+          : "FULL_ACCOUNT";
+      let sleeveCashBudgetUsd: number | null = null;
+      let sleeveCashBalanceUsd: number | null = null;
+      let sleeveTag: string | null = null;
+      if (sleeveMode === "VIRTUAL_SLEEVE") {
+        const budget = Number(payload.sleeveCashBudgetUsd ?? 0);
+        if (!Number.isFinite(budget) || budget < 100) {
+          throw new Error("Virtual Sleeve budget must be at least $100.");
+        }
+        sleeveCashBudgetUsd = Math.round(budget * 100) / 100;
+        sleeveCashBalanceUsd = sleeveCashBudgetUsd;
+        sleeveTag = deriveSleeveTag(accountId);
+      }
+
       const newAcct: LocalAccountConfig = {
-        id: crypto.randomUUID(),
+        id: accountId,
         userId: sess.userId,
         label: payload.label.trim(),
         brokerType,
@@ -187,6 +234,10 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
         tlhTaxRate: payload.tlhTaxRate,
         washSaleBufferDays: MIN_SAFE_BUFFER_DAYS,
         createdAt: new Date().toISOString(),
+        sleeveMode,
+        sleeveTag,
+        sleeveCashBudgetUsd,
+        sleeveCashBalanceUsd,
       };
 
       const saved = vault.addAccount(
@@ -212,6 +263,10 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
           tlh_min_loss_dollars: saved.tlhMinLossDollars,
           tlh_tax_rate: saved.tlhTaxRate,
           wash_sale_buffer_days: saved.washSaleBufferDays,
+          sleeve_mode: saved.sleeveMode,
+          sleeve_tag: saved.sleeveTag,
+          sleeve_cash_budget_usd: saved.sleeveCashBudgetUsd,
+          sleeve_cash_balance_usd: saved.sleeveCashBalanceUsd,
         });
       } catch {
         // Local-only mode works seamlessly without backend
@@ -227,20 +282,44 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
       if (patch.benchmark && patch.benchmark !== "US500" && patch.benchmark !== "US100") {
         throw new Error("Only US500 and US100 baskets are supported.");
       }
-      const updated = vault.updateAccount(sess.userId, accountId, patch);
+      const existing = vault.getAccountPublic(sess.userId, accountId);
+      if (!existing) throw new Error("Account not found.");
+
+      const nextPatch: Partial<LocalAccountConfig> = { ...patch };
+      if (
+        existing.sleeveMode === "VIRTUAL_SLEEVE" &&
+        patch.sleeveCashBudgetUsd !== undefined &&
+        patch.sleeveCashBudgetUsd !== null
+      ) {
+        const nextBudget = Number(patch.sleeveCashBudgetUsd);
+        if (!Number.isFinite(nextBudget) || nextBudget < 100) {
+          throw new Error("Virtual Sleeve budget must be at least $100.");
+        }
+        const adj = adjustSleeveBudget(
+          existing.sleeveCashBudgetUsd ?? 0,
+          existing.sleeveCashBalanceUsd ?? existing.sleeveCashBudgetUsd ?? 0,
+          nextBudget
+        );
+        nextPatch.sleeveCashBudgetUsd = adj.cashBudgetUsd;
+        nextPatch.sleeveCashBalanceUsd = adj.cashBalanceUsd;
+      }
+
+      const updated = vault.updateAccount(sess.userId, accountId, nextPatch);
       if (!updated) throw new Error("Account not found.");
       try {
         await callBackendApi("PATCH", `/accounts/${accountId}`, {
-          label: patch.label,
-          benchmark: patch.benchmark,
-          lot_accounting_method: patch.lotAccountingMethod,
-          drift_threshold_pct: patch.driftThresholdPct,
-          tlh_enabled: patch.tlhEnabled,
-          avoid_taxable_gains: patch.avoidTaxableGains,
-          tlh_min_loss_pct: patch.tlhMinLossPct,
-          tlh_min_loss_dollars: patch.tlhMinLossDollars,
-          tlh_tax_rate: patch.tlhTaxRate,
-          wash_sale_buffer_days: patch.washSaleBufferDays,
+          label: nextPatch.label,
+          benchmark: nextPatch.benchmark,
+          lot_accounting_method: nextPatch.lotAccountingMethod,
+          drift_threshold_pct: nextPatch.driftThresholdPct,
+          tlh_enabled: nextPatch.tlhEnabled,
+          avoid_taxable_gains: nextPatch.avoidTaxableGains,
+          tlh_min_loss_pct: nextPatch.tlhMinLossPct,
+          tlh_min_loss_dollars: nextPatch.tlhMinLossDollars,
+          tlh_tax_rate: nextPatch.tlhTaxRate,
+          wash_sale_buffer_days: nextPatch.washSaleBufferDays,
+          sleeve_cash_budget_usd: nextPatch.sleeveCashBudgetUsd,
+          sleeve_cash_balance_usd: nextPatch.sleeveCashBalanceUsd,
         });
       } catch {
         // Local persistence already updated
@@ -368,6 +447,10 @@ export function registerAccountHandlers(vault: LocalKeyVault): void {
             tlh_min_loss_dollars: acct.tlhMinLossDollars,
             tlh_tax_rate: acct.tlhTaxRate,
             wash_sale_buffer_days: acct.washSaleBufferDays,
+            sleeve_mode: acct.sleeveMode || "FULL_ACCOUNT",
+            sleeve_tag: acct.sleeveTag ?? null,
+            sleeve_cash_budget_usd: acct.sleeveCashBudgetUsd ?? null,
+            sleeve_cash_balance_usd: acct.sleeveCashBalanceUsd ?? null,
           });
           remote = await callBackendApi<EnableResp>(
             "POST",

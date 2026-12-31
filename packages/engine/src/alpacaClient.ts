@@ -196,6 +196,43 @@ export class AlpacaClient implements AlpacaClientLike {
     return this.fetchFillsWindow(days, 25);
   }
 
+  /** Fetch closed orders (including `client_order_id` tags) to reconcile Virtual Sleeve holdings. */
+  public async getClosedOrders(days = 365): Promise<
+    Array<{
+      id: string;
+      client_order_id?: string | null;
+      symbol: string;
+      side: string;
+      status: string;
+      filled_qty: string;
+      filled_avg_price?: string | null;
+      filled_at?: string | null;
+      submitted_at?: string | null;
+    }>
+  > {
+    const after = new Date(Date.now() - days * 86_400_000).toISOString();
+    const qs = new URLSearchParams({
+      status: "closed",
+      after,
+      direction: "asc",
+      limit: "500",
+    });
+    const rows = await this.req<
+      Array<{
+        id: string;
+        client_order_id?: string | null;
+        symbol: string;
+        side: string;
+        status: string;
+        filled_qty: string;
+        filled_avg_price?: string | null;
+        filled_at?: string | null;
+        submitted_at?: string | null;
+      }>
+    >("GET", `${this.baseUrl}/v2/orders?${qs.toString()}`);
+    return Array.isArray(rows) ? rows : [];
+  }
+
   private async fetchFillsWindow(days: number, maxPages: number): Promise<AlpacaFillActivity[]> {
     const after = new Date(Date.now() - days * 86_400_000).toISOString();
     const allFills: AlpacaFillActivity[] = [];

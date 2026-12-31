@@ -2,6 +2,8 @@ export type Benchmark = "US500" | "US100";
 
 export type BrokerType = "ALPACA" | "IBKR";
 
+export type AccountScopeMode = "FULL_ACCOUNT" | "VIRTUAL_SLEEVE";
+
 export type LotAccountingMethod = "FIFO" | "HIFO";
 
 export const BENCHMARK_LABELS: Record<Benchmark, string> = {
@@ -56,6 +58,22 @@ export interface AccountConfig {
   lastDriftPct?: number | null;
   createdAt: string;
   needsLocalKeyReentry?: boolean;
+  sleeveMode?: AccountScopeMode;
+  sleeveTag?: string | null;
+  sleeveCashBudgetUsd?: number | null;
+  sleeveCashBalanceUsd?: number | null;
+}
+
+export interface SleeveSummary {
+  mode: "VIRTUAL_SLEEVE";
+  sleeveTag: string;
+  cashBudgetUsd: number;
+  cashBalanceUsd: number;
+  effectiveCashUsd: number;
+  sleeveEquityUsd: number;
+  untouchedExternalValueUsd: number;
+  untouchedExternalTickers: string[];
+  overlappingExternalTickers: string[];
 }
 
 export interface TaxLotItem {
@@ -132,6 +150,7 @@ export interface PortfolioPayload {
   taxLots: TaxLotItem[];
   clock: { is_open: boolean; next_open: string; next_close: string };
   drift: DriftSummary;
+  sleeveSummary?: SleeveSummary | null;
   indexSource: string;
   recentIndexChanges: Array<{
     id?: number;
@@ -279,6 +298,8 @@ declare global {
         tlhMinLossPct: number;
         tlhMinLossDollars: number;
         tlhTaxRate: number;
+        sleeveMode?: AccountScopeMode;
+        sleeveCashBudgetUsd?: number | null;
       }) => Promise<{ account: AccountConfig }>;
       updateAccountSettings: (accountId: string, patch: Partial<AccountConfig>) => Promise<{ account: AccountConfig }>;
       updateLocalKey: (accountId: string, apiKey: string, apiSecret: string) => Promise<{ account: AccountConfig }>;

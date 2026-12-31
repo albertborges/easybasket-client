@@ -11,15 +11,20 @@ import {
   MIN_SAFE_BUFFER_DAYS,
   WashSaleGuard,
   addDaysIso,
+  buildSleevePortfolioView,
   canonicalGroup,
+  deriveSleeveTag,
   extractSameDayActivity,
+  reconcileSleeveLotsWithLivePositions,
   reconcileTaxLotsWithPositions,
+  reconstructSleeveLotsFromOrders,
   reconstructTaxLotsFromFills,
   toUsMarketDate,
   type AlpacaClientLike,
   type FillForLotLedger,
   type IndexConstituent,
   type PortfolioPosition,
+  type SleevePortfolioView,
   type TaxLot,
   type TradePlan,
   type WashSaleLock,
@@ -138,6 +143,73 @@ export async function syncAndReconcileAccountTaxLots(
   );
   vault.setAccountTaxLots(acct.id, reconciled);
   return reconciled;
+}
+
+/**
+ * Reconcile an Alpaca Virtual Sleeve strictly from sleeve lots (bootstrapping from tagged
+ * `eb_s_<tag>_` closed Alpaca orders if local lots are empty) and return an isolated
+ * `SleevePortfolioView` that NEVER touches external manual shares or cash.
+ */
+export async function syncAndBuildSleeveView(
+  vault: LocalKeyVault,
+  acct: LocalAccountConfig,
+  client: AlpacaClientLike,
+  livePositions: PortfolioPosition[],
+  liveCashUsd: number,
+  todayIso: string
+): Promise<SleevePortfolioView> {
+  if (acct.sleeveMode !== "VIRTUAL_SLEEVE") {
+    const taxLots = await syncAndReconcileAccountTaxLots(vault, acct, client, livePositions, todayIso);
+    return buildSleevePortfolioView({
+      accountId: acct.id,
+      livePositions,
+      liveCashUsd,
+      sleeveLots: taxLots,
+      sleeveConfig: { mode: "FULL_ACCOUNT" },
+      lotMethod: acct.lotAccountingMethod,
+    });
+  }
+
+  const tag = deriveSleeveTag(acct.id, acct.sleeveTag);
+  let sleeveLots = vault.getAccountTaxLots(acct.id);
+
+  // Self-healing bootstrap on a new device: reconstruct strictly from tagged sleeve orders
+  if (sleeveLots.length === 0 && client instanceof AlpacaClient) {
+    try {
+      const closedOrders = await client.getClosedOrders(365);
+      const fromTaggedOrders = reconstructSleeveLotsFromOrders(
+        closedOrders,
+        tag,
+        acct.lotAccountingMethod
+      );
+      if (fromTaggedOrders.length > 0) {
+        sleeveLots = fromTaggedOrders;
+      }
+    } catch {
+      // Fresh sleeve with no orders yet starts cleanly with 0 sleeve lots
+    }
+  }
+
+  const clamped = reconcileSleeveLotsWithLivePositions(
+    sleeveLots,
+    livePositions,
+    acct.lotAccountingMethod
+  );
+  vault.setAccountTaxLots(acct.id, clamped);
+
+  return buildSleevePortfolioView({
+    accountId: acct.id,
+    livePositions,
+    liveCashUsd,
+    sleeveLots: clamped,
+    sleeveConfig: {
+      mode: "VIRTUAL_SLEEVE",
+      sleeveTag: tag,
+      cashBudgetUsd: acct.sleeveCashBudgetUsd ?? 0,
+      cashBalanceUsd: acct.sleeveCashBalanceUsd ?? acct.sleeveCashBudgetUsd ?? 0,
+    },
+    lotMethod: acct.lotAccountingMethod,
+  });
 }
 
 export function buildWashSaleGuard(

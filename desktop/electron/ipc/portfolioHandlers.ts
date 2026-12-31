@@ -8,9 +8,11 @@ import { ipcMain } from "electron";
 import {
   MIN_SAFE_BUFFER_DAYS,
   addDaysIso,
+  applySleeveTradesToCashBalance,
   canonicalGroup,
   computePortfolioDrift,
   depleteLotsForSale,
+  formatOrderClientId,
   planRebalanceAndTlh,
   toUsMarketDate,
   type Benchmark,
@@ -28,7 +30,7 @@ import {
   collectAllUserWashSaleLocks,
   constituentsToTargetWeights,
   createBrokerClient,
-  syncAndReconcileAccountTaxLots,
+  syncAndBuildSleeveView,
   toUiRebalancePlan,
 } from "../brokerRuntime";
 import type { LocalKeyVault, LocalRebalanceEvent, LocalWashSaleLock } from "../keyVault";
@@ -61,23 +63,25 @@ async function buildLivePlanForAccount(
   }));
 
   const today = toUsMarketDate(new Date());
-  const [allLocks, taxLots, sameDay] = await Promise.all([
+  const liveCash = Number(alpacaAcct.cash);
+  const [allLocks, sleeveView, sameDay] = await Promise.all([
     collectAllUserWashSaleLocks(vault, userId, today),
-    syncAndReconcileAccountTaxLots(vault, acct, client, positions, today),
+    syncAndBuildSleeveView(vault, acct, client, positions, liveCash, today),
     collectAccountSameDayActivity(vault, userId, accountId, client, today),
   ]);
   const guard = buildWashSaleGuard(allLocks, acct.washSaleBufferDays);
 
   const enginePlan = planRebalanceAndTlh({
     accountId,
-    positions,
-    cash: Number(alpacaAcct.cash),
+    positions: sleeveView.positions,
+    cash: sleeveView.cashUsd,
     targetWeights: constituentsToTargetWeights(indexData.constituents),
-    taxLots,
+    taxLots: sleeveView.taxLots,
     constituents: indexData.constituents,
     washSaleGuard: guard,
     sameDayBoughtTickers: sameDay.boughtToday,
     sameDaySoldTickers: sameDay.soldToday,
+    externalOverlapTickers: sleeveView.overlappingExternalTickers,
     asOfDate: today,
     forceRebalance,
     config: {
@@ -94,7 +98,7 @@ async function buildLivePlanForAccount(
     },
   });
 
-  return { acct, client, today, allLocks, taxLots, enginePlan };
+  return { acct, client, today, allLocks, taxLots: sleeveView.taxLots, sleeveView, enginePlan };
 }
 
 export function registerPortfolioHandlers(vault: LocalKeyVault): void {
@@ -124,18 +128,18 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
     }));
 
     const today = toUsMarketDate(new Date());
-    const [allLocks, taxLots] = await Promise.all([
+    const liveCash = Number(alpacaAcct.cash);
+    const [allLocks, sleeveView] = await Promise.all([
       collectAllUserWashSaleLocks(vault, sess.userId, today),
-      syncAndReconcileAccountTaxLots(vault, acct, client, positions, today),
+      syncAndBuildSleeveView(vault, acct, client, positions, liveCash, today),
     ]);
 
     const guard = buildWashSaleGuard(allLocks, acct.washSaleBufferDays);
-    const cash = Number(alpacaAcct.cash);
     const targetWeights = constituentsToTargetWeights(indexData.constituents);
 
     const drift = computePortfolioDrift({
-      positions,
-      cash,
+      positions: sleeveView.positions,
+      cash: sleeveView.cashUsd,
       targetWeights,
       constituents: indexData.constituents,
       washSaleGuard: guard,
@@ -161,10 +165,24 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
     return {
       account: vault.getAccountPublic(sess.userId, accountId),
       alpacaAccount: alpacaAcct,
-      positions,
-      taxLots,
+      positions: sleeveView.positions,
+      taxLots: sleeveView.taxLots,
       clock,
       drift,
+      sleeveSummary:
+        acct.sleeveMode === "VIRTUAL_SLEEVE"
+          ? {
+              mode: "VIRTUAL_SLEEVE" as const,
+              sleeveTag: sleeveView.sleeveTag,
+              cashBudgetUsd: acct.sleeveCashBudgetUsd ?? 0,
+              cashBalanceUsd: acct.sleeveCashBalanceUsd ?? acct.sleeveCashBudgetUsd ?? 0,
+              effectiveCashUsd: sleeveView.cashUsd,
+              sleeveEquityUsd: sleeveView.sleeveEquityUsd,
+              untouchedExternalValueUsd: sleeveView.untouchedExternalValueUsd,
+              untouchedExternalTickers: sleeveView.untouchedExternalTickers,
+              overlappingExternalTickers: sleeveView.overlappingExternalTickers,
+            }
+          : null,
       indexSource: indexData.source,
       recentIndexChanges: indexData.recentChanges,
       activeWashSaleLocks: allLocks,
@@ -226,11 +244,19 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
       }
 
       for (const order of [...sells, ...buys]) {
+        const clientOrderId = formatOrderClientId({
+          eventId,
+          side: order.action.toLowerCase() as "buy" | "sell",
+          ticker: order.ticker,
+          sleeveMode: acct.sleeveMode,
+          sleeveTag: acct.sleeveTag,
+          accountId: acct.id,
+        });
         const resp = await client.submitNotionalOrder(
           order.ticker,
           order.action.toLowerCase() as "buy" | "sell",
           order.notionalUsd,
-          `eb-${eventId.slice(0, 8)}-${order.action.toLowerCase()}-${order.ticker}`
+          clientOrderId
         );
         executedTrades.push({
           action: order.action,
@@ -297,6 +323,24 @@ export function registerPortfolioHandlers(vault: LocalKeyVault): void {
       const nextLots: TaxLot[] = [];
       for (const arr of lotsByTicker.values()) nextLots.push(...arr);
       vault.setAccountTaxLots(accountId, nextLots);
+
+      if (acct.sleeveMode === "VIRTUAL_SLEEVE") {
+        const nextCashBalance = applySleeveTradesToCashBalance(
+          acct.sleeveCashBalanceUsd ?? acct.sleeveCashBudgetUsd ?? 0,
+          plan.totalBoughtUsd,
+          plan.totalSoldUsd
+        );
+        vault.updateAccount(sess.userId, accountId, {
+          sleeveCashBalanceUsd: nextCashBalance,
+        });
+        try {
+          await callBackendApi("PATCH", `/accounts/${accountId}`, {
+            sleeve_cash_balance_usd: nextCashBalance,
+          });
+        } catch {
+          // Local sleeve cash balance already persisted
+        }
+      }
 
       const eventRecord: LocalRebalanceEvent = {
         id: eventId,

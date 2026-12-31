@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, Layers, ShieldAlert, Sliders, Sparkles } from "lucide-react";
 import { InfoTooltip } from "./InfoTooltip";
+import { SleeveBanner } from "./SleeveBanner";
 import {
   BENCHMARK_LABELS,
   type AccountConfig,
@@ -30,7 +31,13 @@ export const PortfolioView: React.FC<Props> = ({
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const drift = portfolio?.drift;
-  const equity = portfolio ? Number(portfolio.alpacaAccount.equity) : 0;
+  const sleeve = portfolio?.sleeveSummary ?? null;
+  const isSleeve = account.sleeveMode === "VIRTUAL_SLEEVE";
+  const equity = isSleeve
+    ? sleeve?.sleeveEquityUsd ?? drift?.totalEquity ?? (account.sleeveCashBudgetUsd ?? 0)
+    : portfolio
+      ? Number(portfolio.alpacaAccount.equity)
+      : 0;
   const lastEquity = portfolio ? Number(portfolio.alpacaAccount.last_equity) : equity;
   const dayChange = equity - lastEquity;
   const dayChangePct = lastEquity > 0 ? (dayChange / lastEquity) * 100 : 0;
@@ -43,14 +50,25 @@ export const PortfolioView: React.FC<Props> = ({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      {/* Virtual Sleeve Isolation Banner (Alpaca Virtual Sub-Account) */}
+      {isSleeve && (
+        <SleeveBanner
+          account={account}
+          sleeve={sleeve}
+          onUpdateBudget={(nextBudgetUsd) => onUpdateSettings({ sleeveCashBudgetUsd: nextBudgetUsd })}
+        />
+      )}
+
       {/* Top KPI Cards */}
       <div className="kpi-grid">
         <div className="card">
-          <div className="kpi-label">Portfolio Equity</div>
+          <div className="kpi-label">{isSleeve ? "Sleeve Equity" : "Portfolio Equity"}</div>
           <div className="kpi-value">{portfolio ? fmtUsd(equity) : "—"}</div>
-          <div className="kpi-sub" style={{ color: dayChange >= 0 ? "#34d399" : "#f87171" }}>
+          <div className="kpi-sub" style={{ color: isSleeve ? "var(--muted)" : dayChange >= 0 ? "#34d399" : "#f87171" }}>
             {portfolio
-              ? `${dayChange >= 0 ? "+" : ""}${fmtUsd(dayChange)} (${dayChangePct >= 0 ? "+" : ""}${dayChangePct.toFixed(2)}% today)`
+              ? isSleeve
+                ? `Budget ${fmtUsd(account.sleeveCashBudgetUsd ?? 0)} · Untouched external: ${fmtUsd(sleeve?.untouchedExternalValueUsd ?? 0)}`
+                : `${dayChange >= 0 ? "+" : ""}${fmtUsd(dayChange)} (${dayChangePct >= 0 ? "+" : ""}${dayChangePct.toFixed(2)}% today)`
               : `Click Refresh to sync from ${account.brokerType === "IBKR" ? "IBKR Gateway" : "Alpaca"}`}
           </div>
         </div>

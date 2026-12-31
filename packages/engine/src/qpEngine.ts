@@ -77,6 +77,11 @@ export interface PlanRebalanceParams {
   sameDayBoughtTickers?: Iterable<string>;
   /** Tickers sold earlier on the same US trading day in THIS account (for PDT / GFV guard) */
   sameDaySoldTickers?: Iterable<string>;
+  /**
+   * Virtual Sleeve FIFO Overlap Guard: tickers held BOTH in this sleeve AND externally
+   * in the same brokerage account (protected from TLH/FIFO gain sells on Alpaca).
+   */
+  externalOverlapTickers?: Iterable<string>;
   constituents?: IndexConstituent[];
   returnsMatrix?: number[][];
   betas?: Record<string, number>;
@@ -182,6 +187,9 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
   const sameDaySold = new Set<string>(
     Array.from(params.sameDaySoldTickers || [], (t) => String(t).trim().toUpperCase())
   );
+  const externalOverlap = new Set<string>(
+    Array.from(params.externalOverlapTickers || [], (t) => String(t).trim().toUpperCase())
+  );
   const skippedGainTrims: SkippedGainTrim[] = [];
   const reasons: string[] = [];
 
@@ -202,6 +210,7 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
     cfg,
     washSaleGuard: params.washSaleGuard,
     sameDayBought,
+    externalOverlapTickers: externalOverlap,
   });
   const proposedSells = tlhPhase.proposedSells;
   const sellDollarsByTicker = tlhPhase.sellDollarsByTicker;
@@ -275,6 +284,19 @@ export function planRebalanceAndTlh(params: PlanRebalanceParams): TradePlan {
             reason: "Drift trim deferred by Same-Day Round-Trip / PDT Guard",
           },
           reason: `PDT / Same-Day Round-Trip Guard: ${t} was bought earlier today (${asOfIso}); selling same-day is blocked to prevent Pattern Day Trader (FINRA Rule 4210) and Good Faith Violations. Eligible next market day.`,
+        });
+        continue;
+      }
+
+      // VIRTUAL SLEEVE FIFO OVERLAP GUARD:
+      // On Alpaca FIFO, avoid trimming an overlapping ticker that also has external manual
+      // shares when Tax-Locked mode is active, preventing accidental sale of older manual lots.
+      if (cfg.avoidTaxableGains && cfg.lotAccountingMethod === "FIFO" && externalOverlap.has(t)) {
+        skippedGainTrims.push({
+          ticker: t,
+          excessUsd: roundTo(trimVal, 2),
+          estimatedGainUsd: roundTo(Math.max(estGl, 0), 2),
+          reason: `Sleeve FIFO Guard: skipped trimming ${t} because external manual shares exist in this Alpaca account`,
         });
         continue;
       }
